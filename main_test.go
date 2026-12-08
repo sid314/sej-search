@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"charm.land/bubbles/v2/textinput"
@@ -58,6 +59,29 @@ func TestModalKeys(t *testing.T) {
 	if _, ok := cmd().(tea.QuitMsg); !ok {
 		t.Fatal(":q did not quit")
 	}
+}
+
+func TestQueueProgressAcrossDownloads(t *testing.T) {
+	m := model{ctx: context.Background(), width: 80, queue: []file{{Size: 100}, {Size: 300}}}
+	m.startNext()
+	m.progress.Store(40)
+	check := func(want string) {
+		t.Helper()
+		if got := m.queueProgress(); !strings.Contains(got, want) {
+			t.Fatalf("queue progress %q, want %q", got, want)
+		}
+	}
+	check("10% · ~360 B left of 400 B")
+	m.progress.Store(100)
+	next, _ := m.Update(saved{path: "first"})
+	m = next.(model)
+	m.progress.Store(100)
+	check("50% · ~200 B left of 400 B")
+	m.queue = append(m.queue, file{Size: 100})
+	check("40% · ~300 B left of 500 B")
+	m.queue = append(m.queue, file{})
+	check("300 B+ left (size unknown)")
+	m.cancel()
 }
 
 func TestSettingsRoundTrip(t *testing.T) {

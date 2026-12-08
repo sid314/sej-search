@@ -121,7 +121,10 @@ nextFile:
 	return ids
 }
 
-type counter struct{ atomic.Int64 }
+type counter struct {
+	atomic.Int64
+	expected atomic.Int64
+}
 
 func (c *counter) Write(p []byte) (int, error) { c.Add(int64(len(p))); return len(p), nil }
 
@@ -135,6 +138,9 @@ func download(ctx context.Context, f file, dir string, progress *counter) (strin
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.ContentLength >= 0 {
+		progress.expected.Store(resp.ContentLength)
+	}
 	if err = os.MkdirAll(dir, 0755); err != nil {
 		return "", err
 	}

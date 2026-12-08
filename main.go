@@ -62,6 +62,7 @@ type model struct {
 	activePath              string
 	queue                   []file
 	progress                *counter
+	completedBytes          int64
 	cancel                  context.CancelFunc
 	quitting                bool
 }
@@ -133,6 +134,11 @@ func (m *model) startNext() tea.Cmd {
 	m.queue = m.queue[1:]
 	ctx, cancel := context.WithCancel(m.ctx)
 	p := new(counter)
+	if f.Size > 0 {
+		p.expected.Store(f.Size)
+	} else {
+		p.expected.Store(-1)
+	}
 	m.progress, m.cancel, m.downloading, m.activePath = p, cancel, f.Name, f.Path
 	dir := m.dir
 	return tea.Batch(pulse(p), func() tea.Msg {
@@ -155,6 +161,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case saved:
 		m.cancel()
+		if v.err == nil {
+			m.completedBytes += m.progress.Load()
+		}
 		m.progress = nil
 		if m.quitting {
 			return m, tea.Quit
@@ -177,6 +186,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd := m.startNext()
 			return m, tea.Batch(open, cmd)
 		}
+		m.completedBytes = 0
 		return m, open
 	case openError:
 		m.status = "Open failed: " + v.err.Error()
@@ -312,6 +322,32 @@ func clean(s string) string {
 	}, s)
 }
 
+func (m model) queueProgress() string {
+	received := m.progress.Load()
+	expected := m.progress.expected.Load()
+	left := max(0, expected-received)
+	unknown := expected < 0 || received > expected
+	for _, f := range m.queue {
+		if f.Size <= 0 {
+			unknown = true
+		} else {
+			left += f.Size
+		}
+	}
+	done := m.completedBytes + received
+	width := max(3, min(20, m.width/5))
+	var meter string
+	if unknown {
+		meter = fmt.Sprintf("[%s] %s+ left (size unknown)", strings.Repeat("·", width), size(left))
+	} else {
+		total := done + left
+		fraction := float64(done) / float64(max(1, total))
+		filled := int(fraction * float64(width))
+		meter = fmt.Sprintf("[%s%s] %d%% · ~%s left of %s", strings.Repeat("━", filled), strings.Repeat("·", width-filled), int(100*fraction), size(left), size(total))
+	}
+	return fmt.Sprintf("%s · %d queued · %s", meter, len(m.queue), m.downloading)
+}
+
 func (m model) View() tea.View {
 	p := palettes[m.cfg.Colorscheme]
 	view := tea.NewView("")
@@ -373,7 +409,7 @@ func (m model) View() tea.View {
 	}
 	status := m.status
 	if m.progress != nil {
-		status = fmt.Sprintf("%d queued · Downloading · %s · %s", len(m.queue), size(m.progress.Load()), m.downloading)
+		status = m.queueProgress()
 	}
 	if status != "" {
 		lines = append(lines, clip(status))
