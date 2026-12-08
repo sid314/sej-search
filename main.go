@@ -10,9 +10,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -26,6 +26,15 @@ type saved struct {
 }
 type tick struct{ progress *counter }
 
+type mode int
+
+const (
+	normal mode = iota
+	visual
+	searchMode
+	commandMode
+)
+
 func pulse(p *counter) tea.Cmd {
 	return tea.Tick(200*time.Millisecond, func(time.Time) tea.Msg { return tick{p} })
 }
@@ -33,6 +42,10 @@ func pulse(p *counter) tea.Cmd {
 type model struct {
 	ctx                     context.Context
 	input                   textinput.Model
+	mode                    mode
+	query                   string
+	anchor, beforeSearch    int
+	pendingG                bool
 	dir                     string
 	files                   []file
 	results                 []int
@@ -47,9 +60,51 @@ type model struct {
 }
 
 func (m model) fetch() tea.Msg { f, e := load(m.ctx); return catalog{f, e} }
-func (m model) Init() tea.Cmd  { return tea.Batch(m.fetch, textinput.Blink) }
-func (m model) rows() int      { return max(1, m.height-9) }
-func (m *model) filter()       { m.results = search(m.files, m.input.Value()); m.selected = 0 }
+func (m model) Init() tea.Cmd  { return m.fetch }
+func (m model) rows() int {
+	reserved := 3 // archive header, result count, mode line
+	if m.mode == searchMode || m.mode == commandMode || m.query != "" {
+		reserved++
+	}
+	if m.progress != nil || m.status != "" {
+		reserved++
+	}
+	if m.height >= 12 {
+		reserved += 4 // selected file details
+	}
+	return max(1, m.height-reserved)
+}
+func (m *model) filter(query string) { m.results = search(m.files, query); m.selected = 0 }
+
+func (m model) selection() (int, int) {
+	if m.mode == visual {
+		return min(m.anchor, m.selected), max(m.anchor, m.selected)
+	}
+	return m.selected, m.selected
+}
+
+func (m *model) enqueue() tea.Cmd {
+	seen := make(map[string]bool, len(m.queue)+1)
+	if m.progress != nil {
+		seen[m.activePath] = true
+	}
+	for _, f := range m.queue {
+		seen[f.Path] = true
+	}
+	first, last := m.selection()
+	for _, id := range m.results[first : last+1] {
+		f := m.files[id]
+		if !seen[f.Path] {
+			m.queue = append(m.queue, f)
+			seen[f.Path] = true
+		}
+	}
+	m.mode = normal
+	if m.progress == nil && len(m.queue) > 0 {
+		return m.startNext()
+	}
+	return nil
+}
 
 func (m *model) startNext() tea.Cmd {
 	f := m.queue[0]
@@ -68,10 +123,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
-		m.input.Width = max(1, v.Width-5)
+		m.input.SetWidth(max(1, v.Width-5))
 	case catalog:
 		m.files, m.loadErr = v.files, v.err
-		m.filter()
+		if m.mode == searchMode {
+			m.filter(m.input.Value())
+		} else {
+			m.filter(m.query)
+		}
 	case saved:
 		m.cancel()
 		m.progress = nil
@@ -87,57 +146,117 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd := m.startNext()
 			return m, cmd
 		}
+		return m, nil
 	case tick:
 		if m.progress == v.progress && m.progress != nil {
 			return m, pulse(m.progress)
 		}
-	case tea.KeyMsg:
-		switch v.String() {
-		case "ctrl+c", "esc":
-			if m.progress != nil {
-				m.quitting = true
-				m.cancel()
-				return m, nil
-			}
-			return m, tea.Quit
-		case "ctrl+r":
-			if m.loadErr != nil {
-				m.loadErr = nil
-				return m, m.fetch
-			}
-			return m, nil
-		case "up", "down", "pgup", "pgdown":
-			step := map[string]int{"up": -1, "down": 1, "pgup": -m.rows(), "pgdown": m.rows()}[v.String()]
-			m.selected = max(0, min(len(m.results)-1, m.selected+step))
-			return m, nil
-		case "enter":
-			if m.quitting || len(m.results) == 0 {
-				return m, nil
-			}
-			f := m.files[m.results[m.selected]]
-			if m.progress != nil && m.activePath == f.Path {
-				return m, nil
-			}
-			for _, pending := range m.queue {
-				if pending.Path == f.Path {
-					return m, nil
-				}
-			}
-			m.queue = append(m.queue, f)
-			if m.progress != nil {
-				return m, nil
-			}
-			cmd := m.startNext()
-			return m, cmd
-		}
+	case tea.KeyPressMsg:
+		cmd := m.key(v)
+		return m, cmd
 	}
+	if m.mode == searchMode || m.mode == commandMode {
+		cmd := m.edit(msg)
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m *model) edit(msg tea.Msg) tea.Cmd {
 	old := m.input.Value()
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
-	if m.input.Value() != old {
-		m.filter()
+	if m.mode == searchMode && m.input.Value() != old {
+		m.filter(m.input.Value())
 	}
-	return m, cmd
+	return cmd
+}
+
+func (m *model) quit() tea.Cmd {
+	if m.progress == nil {
+		return tea.Quit
+	}
+	m.quitting = true
+	m.cancel()
+	return nil
+}
+
+func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
+	key := v.String()
+	if v.Text != "" {
+		key = v.Text
+	}
+	if m.quitting {
+		return nil
+	}
+	if key == "ctrl+c" {
+		return m.quit()
+	}
+	if m.mode == searchMode || m.mode == commandMode {
+		if key != "enter" && key != "esc" {
+			return m.edit(v)
+		}
+		editing := m.mode
+		m.mode = normal
+		m.input.Blur()
+		value := m.input.Value()
+		if editing == searchMode {
+			if key == "enter" {
+				m.query = value
+			} else {
+				m.filter(m.query)
+				m.selected = max(0, min(m.beforeSearch, len(m.results)-1))
+			}
+		} else if key == "enter" {
+			if strings.TrimSpace(value) == "q" || strings.TrimSpace(value) == "quit" {
+				return m.quit()
+			}
+			m.status = "Unknown command: :" + value
+		}
+		return nil
+	}
+	pending := m.pendingG
+	m.pendingG = false
+	switch key {
+	case "g":
+		m.pendingG = !pending
+		if pending {
+			m.selected = 0
+		}
+	case "G":
+		m.selected = max(0, len(m.results)-1)
+	case "j", "k", "up", "down", "pgup", "pgdown":
+		step := map[string]int{"j": 1, "k": -1, "up": -1, "down": 1, "pgup": -m.rows(), "pgdown": m.rows()}[key]
+		m.selected = max(0, min(len(m.results)-1, m.selected+step))
+	case "esc":
+		m.mode = normal
+	case "v":
+		if m.mode == visual {
+			m.mode = normal
+		} else if len(m.results) > 0 {
+			m.mode, m.anchor = visual, m.selected
+		}
+	case "/", ":":
+		m.input.Prompt = key
+		m.input.SetValue("")
+		m.mode = commandMode
+		if key == "/" {
+			m.mode, m.beforeSearch = searchMode, m.selected
+			m.input.SetValue(m.query)
+			m.input.CursorEnd()
+		}
+		return m.input.Focus()
+	case "enter":
+		if len(m.results) > 0 {
+			return m.enqueue()
+		}
+	case "ctrl+r":
+		if m.loadErr != nil {
+			m.loadErr = nil
+			return m.fetch
+		}
+	}
+	return nil
 }
 
 func size(n int64) string {
@@ -160,13 +279,15 @@ func clean(s string) string {
 	}, s)
 }
 
-var accent = lipgloss.NewStyle().Foreground(lipgloss.Color("44")).Bold(true)
-var muted = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
+func (m model) View() tea.View {
+	view := tea.NewView("")
+	view.AltScreen = true
 
-func (m model) View() string {
+	accent := lipgloss.NewStyle().Foreground(lipgloss.Color("44")).Bold(true)
+	muted := lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 	clip := func(s string) string { return ansi.Truncate(clean(s), max(1, m.width), "…") }
-	lines := []string{accent.Render(clip("SADAQAH-E-JARIYAH  /  File search")), m.input.View()}
-	label := fmt.Sprintf("%d matches  /  %d files", len(m.results), len(m.files))
+	lines := []string{accent.Render(clip("󰉋  SEJ SEARCH    Archive"))}
+	label := fmt.Sprintf("󰈙  %d matches    %d files", len(m.results), len(m.files))
 	switch {
 	case m.loadErr != nil:
 		label = "Index failed: " + m.loadErr.Error()
@@ -176,7 +297,13 @@ func (m model) View() string {
 		label = "No matches. Try a shorter name or course code."
 	}
 	lines = append(lines, muted.Render(clip(label)))
+	if m.mode == searchMode || m.mode == commandMode {
+		lines = append(lines, m.input.View())
+	} else if m.query != "" {
+		lines = append(lines, clip("  "+m.query))
+	}
 	start := m.selected / m.rows() * m.rows()
+	first, last := m.selection()
 	for i := start; i < min(start+m.rows(), len(m.results)); i++ {
 		f := m.files[m.results[i]]
 		text := f.Name
@@ -185,19 +312,26 @@ func (m model) View() string {
 			name := ansi.Truncate(clean(text), left, "…")
 			text = name + strings.Repeat(" ", left-ansi.StringWidth(name)) + "  " + strings.Join(f.Course.Codes, "/") + "  " + f.Section
 		}
-		if i == m.selected {
-			lines = append(lines, accent.Render(clip("› "+text)))
+		if m.mode == visual && i >= first && i <= last {
+			marker := "  ▪ "
+			if i == m.selected {
+				marker = "› ▪ "
+			}
+			lines = append(lines, accent.Render(clip(marker+text)))
+		} else if i == m.selected {
+			lines = append(lines, accent.Render(clip("  "+text)))
 		} else {
-			lines = append(lines, clip("  "+text))
+			lines = append(lines, clip("   "+text))
 		}
 	}
-	if len(m.results) > 0 {
+	if len(m.results) > 0 && m.height >= 12 {
 		f := m.files[m.results[m.selected]]
 		sem := ""
 		if f.Semester > 0 {
 			sem = fmt.Sprintf(" · Sem %d", f.Semester)
 		}
-		lines = append(lines, "", clip(strings.TrimSpace(strings.Join(f.Course.Codes, "/")+" "+f.Course.Title)), clip(size(f.Size)+" · "+f.Branch+sem+" · "+f.Section), muted.Render(clip(f.Path)))
+		details := strings.TrimSpace(strings.Join(f.Course.Codes, "/") + " " + f.Course.Title)
+		lines = append(lines, "", accent.Render(clip("󰑴  "+details)), clip(size(f.Size)+" · "+f.Branch+sem+" · "+f.Section), muted.Render(clip("  "+f.Path)))
 	}
 	status := m.status
 	if m.progress != nil {
@@ -206,12 +340,29 @@ func (m model) View() string {
 	if status != "" {
 		lines = append(lines, clip(status))
 	}
-	help := "↑↓ select · PgUp/PgDn page · Enter queue download · Esc quit"
+	badge, help := "NORMAL", ": commands · / search · v select · Enter save"
 	if m.loadErr != nil {
-		help = "Ctrl+R retry · Esc quit"
+		help = "Ctrl+R retry · :q quit"
 	}
-	lines = append(lines, muted.Render(clip(help)))
-	return strings.Join(lines, "\n")
+	switch m.mode {
+	case visual:
+		badge, help = "VISUAL", fmt.Sprintf("%d selected · Enter download · Esc cancel", last-first+1)
+	case searchMode:
+		badge, help = "SEARCH", "Type to filter · Enter apply · Esc restore"
+	case commandMode:
+		badge, help = "COMMAND", ":q quit · Esc cancel"
+	}
+	if m.pendingG {
+		help = "g…  Press g again to jump to the first result"
+	}
+	footer := accent.Render(" "+badge+"  ") + muted.Render(help)
+	maxLines := max(0, m.height-1)
+	for len(lines) < maxLines {
+		lines = append(lines, "")
+	}
+	lines = append(lines, ansi.Truncate(footer, max(1, m.width), "…"))
+	view.SetContent(strings.Join(lines, "\n"))
+	return view
 }
 
 func main() {
@@ -224,12 +375,9 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	input := textinput.New()
-	input.Prompt = "⌕ "
-	input.Placeholder = "Subject name, course code, filename, branch, section…"
-	input.CharLimit = 180
-	input.Focus()
+	input.SetVirtualCursor(true)
 	m := model{ctx: ctx, input: input, dir: *dir, width: 80, height: 24}
-	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
