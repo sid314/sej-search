@@ -1,0 +1,272 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+)
+
+type config struct {
+	DownloadDir string            `json:"download_directory"`
+	Colorscheme string            `json:"colorscheme"`
+	Programs    map[string]string `json:"programs"`
+}
+
+type palette struct{ text, accent, muted string }
+
+var palettes = map[string]palette{
+	"latte":      {"#4c4f69", "#1e66f5", "#6c6f85"},
+	"frappe":     {"#c6d0f5", "#8caaee", "#a5adce"},
+	"macchiato":  {"#cad3f5", "#8aadf4", "#a5adcb"},
+	"mocha":      {"#cdd6f4", "#89b4fa", "#a6adc8"},
+	"everforest": {"#d3c6aa", "#a7c080", "#9da9a0"},
+	"dracula":    {"#f8f8f2", "#bd93f9", "#969bc1"},
+	"gruvbox":    {"#ebdbb2", "#fabd2f", "#a89984"},
+}
+
+func loadConfig(path, home string) (config, error) {
+	cfg := config{filepath.Join(home, "Downloads"), "mocha", map[string]string{}}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return cfg, cfg.save(path)
+	}
+	if err != nil {
+		return cfg, err
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return cfg, err
+	}
+	if _, ok := palettes[cfg.Colorscheme]; !ok || cfg.DownloadDir == "" {
+		return cfg, errors.New("invalid colorscheme or empty download directory")
+	}
+	if cfg.Programs == nil {
+		cfg.Programs = map[string]string{}
+	}
+	return cfg, nil
+}
+
+func (c config) save(path string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".config-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	enc := json.NewEncoder(f)
+	enc.SetIndent("", "  ")
+	err = enc.Encode(c)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), path)
+}
+
+type openError struct{ err error }
+
+func openFile(path string, cfg config) tea.Cmd {
+	program := cfg.Programs[strings.ToLower(filepath.Ext(path))]
+	return func() tea.Msg {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return openError{err}
+		}
+		args := []string{abs}
+		if program == "" {
+			switch runtime.GOOS {
+			case "darwin":
+				program = "open"
+			case "windows":
+				program = "rundll32.exe"
+				args = []string{"url.dll,FileProtocolHandler", abs}
+			default:
+				program = "xdg-open"
+			}
+		}
+		if err := exec.Command(program, args...).Run(); err != nil {
+			return openError{fmt.Errorf("%s (%s): %w", filepath.Base(path), program, err)}
+		}
+		return nil
+	}
+}
+
+func (m *model) applyConfig(cfg config) bool {
+	if err := cfg.save(m.configPath); err != nil {
+		m.status = "Settings not saved: " + err.Error()
+		return false
+	}
+	if cfg.DownloadDir != m.cfg.DownloadDir {
+		m.dir = cfg.DownloadDir
+	}
+	m.cfg = cfg
+	m.status = "Settings saved"
+	return true
+}
+
+func (m *model) command(value string) tea.Cmd {
+	args := strings.Fields(value)
+	if len(args) == 0 {
+		return nil
+	}
+	switch {
+	case len(args) == 1 && (args[0] == "q" || args[0] == "quit"):
+		return m.quit()
+	case len(args) == 1 && args[0] == "settings":
+		m.mode, m.settingRow, m.status = settingsMode, 0, ""
+	case args[0] == "colorscheme":
+		if len(args) == 2 {
+			m.setScheme(args[1])
+		} else {
+			m.status = schemeHint
+		}
+	default:
+		m.status = "Unknown command: :" + value
+	}
+	return nil
+}
+
+var schemeHint = "Themes: " + strings.Join(slices.Sorted(maps.Keys(palettes)), ", ")
+
+func (m *model) setScheme(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if _, ok := palettes[name]; !ok {
+		m.status = schemeHint
+		return false
+	}
+	cfg := m.cfg
+	cfg.Colorscheme = name
+	return m.applyConfig(cfg)
+}
+
+func (m model) settingsView(accent lipgloss.Style, clip func(string) string) string {
+	rows := []string{"  Download directory   " + m.cfg.DownloadDir, "  Theme                " + m.cfg.Colorscheme}
+	for _, ext := range slices.Sorted(maps.Keys(m.cfg.Programs)) {
+		rows = append(rows, ext+"   "+m.cfg.Programs[ext])
+	}
+	rows = append(rows, "+ Add file opener")
+	lines := []string{accent.Render(clip("  SEJ SEARCH    Settings")), clip(m.configPath), ""}
+	count := max(1, m.height-7)
+	start := m.settingRow / count * count
+	for i := start; i < min(start+count, len(rows)); i++ {
+		if i == m.settingRow {
+			lines = append(lines, accent.Render(clip("› "+rows[i])))
+		} else {
+			lines = append(lines, clip("  "+rows[i]))
+		}
+	}
+	if m.mode == settingEdit {
+		lines = append(lines, m.input.View(), clip(" EDIT  Enter save · Esc cancel"))
+	} else {
+		lines = append(lines, clip(" SETTINGS  j/k move · Enter edit · d remove opener · Esc back"))
+	}
+	lines = append(lines, clip(m.status))
+	return strings.Join(lines, "\n")
+}
+
+func (m *model) settingsKey(v tea.KeyPressMsg, key string) tea.Cmd {
+	extensions := slices.Sorted(maps.Keys(m.cfg.Programs))
+	ext := ""
+	if m.settingRow >= 2 && m.settingRow < len(extensions)+2 {
+		ext = extensions[m.settingRow-2]
+	}
+	if m.mode == settingEdit {
+		switch key {
+		case "enter":
+			if !m.saveField(ext) {
+				return nil
+			}
+		case "esc":
+			m.status = ""
+		default:
+			return m.edit(v)
+		}
+		m.input.Blur()
+		m.mode = settingsMode
+		return nil
+	}
+	switch key {
+	case "esc":
+		m.mode = normal
+	case "j", "down":
+		m.settingRow = min(len(extensions)+2, m.settingRow+1)
+	case "k", "up":
+		m.settingRow = max(0, m.settingRow-1)
+	case "d":
+		if ext != "" {
+			cfg := m.cfg
+			cfg.Programs = maps.Clone(cfg.Programs)
+			delete(cfg.Programs, ext)
+			m.applyConfig(cfg)
+		}
+	case "enter":
+		m.mode = settingEdit
+		m.input.Prompt = "> "
+		value := ""
+		switch m.settingRow {
+		case 0:
+			value, m.status = m.cfg.DownloadDir, "Download directory (absolute path or ~/...)"
+		case 1:
+			value, m.status = m.cfg.Colorscheme, schemeHint
+		default:
+			m.status = "Use extension = executable, e.g. .pdf = evince"
+			if ext != "" {
+				value = ext + " = " + m.cfg.Programs[ext]
+			}
+		}
+		m.input.SetValue(value)
+		m.input.CursorEnd()
+		return m.input.Focus()
+	}
+	return nil
+}
+
+func (m *model) saveField(oldExt string) bool {
+	value := strings.TrimSpace(m.input.Value())
+	cfg := m.cfg
+	switch m.settingRow {
+	case 0:
+		if value == "~" || strings.HasPrefix(value, "~/") {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				m.status = err.Error()
+				return false
+			}
+			value = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(value, "~"), "/"))
+		}
+		if !filepath.IsAbs(value) {
+			m.status = "Use an absolute path or ~/..."
+			return false
+		}
+		cfg.DownloadDir = filepath.Clean(value)
+	case 1:
+		return m.setScheme(value)
+	default:
+		ext, program, _ := strings.Cut(value, "=")
+		ext = "." + strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), "."))
+		program = strings.TrimSpace(program)
+		if ext == "." || strings.ContainsAny(ext[1:], "./\\ \t") || program == "" {
+			m.status = "Use extension = executable, e.g. .pdf = evince"
+			return false
+		}
+		cfg.Programs = maps.Clone(cfg.Programs)
+		delete(cfg.Programs, oldExt)
+		cfg.Programs[ext] = program
+	}
+	return m.applyConfig(cfg)
+}

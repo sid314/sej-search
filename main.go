@@ -33,6 +33,8 @@ const (
 	visual
 	searchMode
 	commandMode
+	settingsMode
+	settingEdit
 )
 
 func pulse(p *counter) tea.Cmd {
@@ -47,6 +49,11 @@ type model struct {
 	anchor, beforeSearch    int
 	pendingG                bool
 	dir                     string
+	cfg                     config
+	configPath              string
+	settingRow              int
+	openAfter               map[string]bool
+	localFiles              map[string]string
 	files                   []file
 	results                 []int
 	selected, width, height int
@@ -83,7 +90,8 @@ func (m model) selection() (int, int) {
 	return m.selected, m.selected
 }
 
-func (m *model) enqueue() tea.Cmd {
+func (m *model) enqueue(open bool) tea.Cmd {
+	var cmds []tea.Cmd
 	seen := make(map[string]bool, len(m.queue)+1)
 	if m.progress != nil {
 		seen[m.activePath] = true
@@ -94,6 +102,20 @@ func (m *model) enqueue() tea.Cmd {
 	first, last := m.selection()
 	for _, id := range m.results[first : last+1] {
 		f := m.files[id]
+		if open {
+			if !seen[f.Path] {
+				if path := m.localFiles[f.Path]; path != "" {
+					if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+						cmds = append(cmds, openFile(path, m.cfg))
+						continue
+					}
+				}
+			}
+			if m.openAfter == nil {
+				m.openAfter = make(map[string]bool)
+			}
+			m.openAfter[f.Path] = true
+		}
 		if !seen[f.Path] {
 			m.queue = append(m.queue, f)
 			seen[f.Path] = true
@@ -101,9 +123,9 @@ func (m *model) enqueue() tea.Cmd {
 	}
 	m.mode = normal
 	if m.progress == nil && len(m.queue) > 0 {
-		return m.startNext()
+		cmds = append(cmds, m.startNext())
 	}
-	return nil
+	return tea.Batch(cmds...)
 }
 
 func (m *model) startNext() tea.Cmd {
@@ -137,16 +159,27 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.quitting {
 			return m, tea.Quit
 		}
+		var open tea.Cmd
 		if v.err != nil {
 			m.status = "Download failed: " + v.err.Error()
 		} else {
 			m.status = "Saved " + v.path
+			if m.localFiles == nil {
+				m.localFiles = make(map[string]string)
+			}
+			m.localFiles[m.activePath] = v.path
+			if m.openAfter[m.activePath] {
+				open = openFile(v.path, m.cfg)
+			}
 		}
+		delete(m.openAfter, m.activePath)
 		if len(m.queue) > 0 {
 			cmd := m.startNext()
-			return m, cmd
+			return m, tea.Batch(open, cmd)
 		}
-		return m, nil
+		return m, open
+	case openError:
+		m.status = "Open failed: " + v.err.Error()
 	case tick:
 		if m.progress == v.progress && m.progress != nil {
 			return m, pulse(m.progress)
@@ -155,7 +188,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd := m.key(v)
 		return m, cmd
 	}
-	if m.mode == searchMode || m.mode == commandMode {
+	if m.mode == searchMode || m.mode == commandMode || m.mode == settingEdit {
 		cmd := m.edit(msg)
 		return m, cmd
 	}
@@ -192,6 +225,9 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 	if key == "ctrl+c" {
 		return m.quit()
 	}
+	if m.mode == settingsMode || m.mode == settingEdit {
+		return m.settingsKey(v, key)
+	}
 	if m.mode == searchMode || m.mode == commandMode {
 		if key != "enter" && key != "esc" {
 			return m.edit(v)
@@ -208,10 +244,7 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 				m.selected = max(0, min(m.beforeSearch, len(m.results)-1))
 			}
 		} else if key == "enter" {
-			if strings.TrimSpace(value) == "q" || strings.TrimSpace(value) == "quit" {
-				return m.quit()
-			}
-			m.status = "Unknown command: :" + value
+			return m.command(value)
 		}
 		return nil
 	}
@@ -246,9 +279,9 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 			m.input.CursorEnd()
 		}
 		return m.input.Focus()
-	case "enter":
+	case "enter", "shift+enter", "o":
 		if len(m.results) > 0 {
-			return m.enqueue()
+			return m.enqueue(key != "enter")
 		}
 	case "ctrl+r":
 		if m.loadErr != nil {
@@ -280,12 +313,17 @@ func clean(s string) string {
 }
 
 func (m model) View() tea.View {
+	p := palettes[m.cfg.Colorscheme]
 	view := tea.NewView("")
 	view.AltScreen = true
-
-	accent := lipgloss.NewStyle().Foreground(lipgloss.Color("44")).Bold(true)
-	muted := lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
+	view.ForegroundColor = lipgloss.Color(p.text)
+	accent := lipgloss.NewStyle().Foreground(lipgloss.Color(p.accent)).Bold(true)
+	muted := lipgloss.NewStyle().Foreground(lipgloss.Color(p.muted))
 	clip := func(s string) string { return ansi.Truncate(clean(s), max(1, m.width), "…") }
+	if m.mode == settingsMode || m.mode == settingEdit {
+		view.SetContent(m.settingsView(accent, clip))
+		return view
+	}
 	lines := []string{accent.Render(clip("󰉋  SEJ SEARCH    Archive"))}
 	label := fmt.Sprintf("󰈙  %d matches    %d files", len(m.results), len(m.files))
 	switch {
@@ -340,17 +378,17 @@ func (m model) View() tea.View {
 	if status != "" {
 		lines = append(lines, clip(status))
 	}
-	badge, help := "NORMAL", ": commands · / search · v select · Enter save"
+	badge, help := "NORMAL", ": commands · / search · v select · Enter save · o open"
 	if m.loadErr != nil {
 		help = "Ctrl+R retry · :q quit"
 	}
 	switch m.mode {
 	case visual:
-		badge, help = "VISUAL", fmt.Sprintf("%d selected · Enter download · Esc cancel", last-first+1)
+		badge, help = "VISUAL", fmt.Sprintf("%d selected · Enter download · o open · Esc cancel", last-first+1)
 	case searchMode:
 		badge, help = "SEARCH", "Type to filter · Enter apply · Esc restore"
 	case commandMode:
-		badge, help = "COMMAND", ":q quit · Esc cancel"
+		badge, help = "COMMAND", ":settings · :colorscheme <theme> · :q"
 	}
 	if m.pendingG {
 		help = "g…  Press g again to jump to the first result"
@@ -370,13 +408,19 @@ func main() {
 	if err != nil {
 		home = "."
 	}
-	dir := flag.String("dir", filepath.Join(home, "Downloads"), "download directory")
+	path := filepath.Join(home, ".config", "sej-search", "config.json")
+	cfg, err := loadConfig(path, home)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, path+":", err)
+		os.Exit(1)
+	}
+	dir := flag.String("dir", cfg.DownloadDir, "download directory")
 	flag.Parse()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	input := textinput.New()
 	input.SetVirtualCursor(true)
-	m := model{ctx: ctx, input: input, dir: *dir, width: 80, height: 24}
+	m := model{ctx: ctx, input: input, cfg: cfg, configPath: path, dir: *dir, width: 80, height: 24}
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

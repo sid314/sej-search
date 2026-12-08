@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"charm.land/bubbles/v2/textinput"
@@ -54,5 +57,64 @@ func TestModalKeys(t *testing.T) {
 	}
 	if _, ok := cmd().(tea.QuitMsg); !ok {
 		t.Fatal(":q did not quit")
+	}
+}
+
+func TestSettingsRoundTrip(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".config", "sej-search", "config.json")
+	cfg, err := loadConfig(path, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := model{cfg: cfg, configPath: path, input: textinput.New(), dir: cfg.DownloadDir}
+	m.command("settings")
+	if m.mode != settingsMode {
+		t.Fatal(":settings did not open settings")
+	}
+	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
+	edit := func(row int, value string) {
+		m.settingRow = row
+		m.key(enter)
+		m.input.SetValue(value)
+		m.key(enter)
+		if m.mode != settingsMode {
+			t.Fatalf("could not save field: %s", m.status)
+		}
+	}
+	dir := filepath.Join(home, "my downloads")
+	edit(0, dir)
+	edit(2, "PDF = my viewer")
+	m.command("colorscheme latte")
+	actual, err := loadConfig(path, home)
+	if err != nil || actual.DownloadDir != dir || actual.Colorscheme != "latte" || actual.Programs[".pdf"] != "my viewer" || m.dir != dir {
+		t.Fatalf("reloaded config: %+v, %v", actual, err)
+	}
+}
+
+func TestShiftEnterOpensActiveDownload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.PDF")
+	if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A missing executable makes the opener observable without launching a viewer.
+	m := model{files: []file{{Path: "notes"}}, progress: new(counter), activePath: "notes",
+		cfg: config{Programs: map[string]string{".pdf": filepath.Join(t.TempDir(), "viewer")}}}
+	_, m.cancel = context.WithCancel(context.Background())
+	m.filter("")
+	m.key(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
+	if !m.openAfter["notes"] || len(m.queue) != 0 {
+		t.Fatal("Shift+Enter should open the active download without requeueing it")
+	}
+	next, cmd := m.Update(saved{path: path})
+	if cmd == nil {
+		t.Fatal("completed download was not opened")
+	}
+	if _, ok := cmd().(openError); !ok {
+		t.Fatal("expected configured viewer failure")
+	}
+	m = next.(model)
+	if cmd := m.key(tea.KeyPressMsg{Code: 'o', Text: "o"}); cmd == nil || m.progress != nil {
+		t.Fatal("o should reuse the completed download")
 	}
 }
