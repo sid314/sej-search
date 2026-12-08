@@ -52,6 +52,7 @@ type model struct {
 	cfg                     config
 	configPath              string
 	settingRow              int
+	completions             []string
 	openAfter               map[string]bool
 	localFiles              map[string]string
 	files                   []file
@@ -73,6 +74,9 @@ func (m model) rows() int {
 	reserved := 3 // archive header, result count, mode line
 	if m.mode == searchMode || m.mode == commandMode || m.query != "" {
 		reserved++
+	}
+	if m.mode == commandMode {
+		reserved++ // completion hints
 	}
 	if m.progress != nil || m.status != "" {
 		reserved++
@@ -209,6 +213,9 @@ func (m *model) edit(msg tea.Msg) tea.Cmd {
 	old := m.input.Value()
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
+	if old != m.input.Value() {
+		m.completions = nil
+	}
 	if m.mode == searchMode && m.input.Value() != old {
 		m.filter(m.input.Value())
 	}
@@ -239,6 +246,11 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 		return m.settingsKey(v, key)
 	}
 	if m.mode == searchMode || m.mode == commandMode {
+		if m.mode == commandMode && (key == "tab" || key == "shift+tab") {
+			m.completeCommand(key == "shift+tab")
+			return nil
+		}
+		m.completions = nil
 		if key != "enter" && key != "esc" {
 			return m.edit(v)
 		}
@@ -424,7 +436,18 @@ func (m model) View() tea.View {
 	case searchMode:
 		badge, help = "SEARCH", "Type to filter · Enter apply · Esc restore"
 	case commandMode:
-		badge, help = "COMMAND", ":settings · :colorscheme <theme> · :q"
+		badge, help = "COMMAND", "Tab complete · Shift+Tab previous · Enter run · Esc close"
+		choices := m.completions
+		if len(choices) == 0 {
+			choices = commandMatches(m.input.Value())
+		}
+		if len(choices) > 0 {
+			names := make([]string, len(choices))
+			for i, s := range choices {
+				names[i] = strings.TrimPrefix(s, "colorscheme ")
+			}
+			lines = append(lines, muted.Render(clip("  "+strings.Join(names, "  "))))
+		}
 	}
 	if m.pendingG {
 		help = "g…  Press g again to jump to the first result"

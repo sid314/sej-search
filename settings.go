@@ -143,6 +143,53 @@ func (m *model) command(value string) tea.Cmd {
 
 var schemeHint = "Themes: " + strings.Join(slices.Sorted(maps.Keys(palettes)), ", ")
 
+func commandMatches(value string) []string {
+	value = strings.TrimLeft(value, " \t")
+	command, arg, hasArg := strings.Cut(value, " ")
+	if hasArg && command != "colorscheme" {
+		return nil
+	}
+	options := []string{"settings", "colorscheme", "q", "quit"}
+	prefix, lead := command, ""
+	if hasArg {
+		options = slices.Sorted(maps.Keys(palettes))
+		prefix, lead = strings.ToLower(strings.TrimSpace(arg)), "colorscheme "
+	}
+	var matches []string
+	for _, name := range options {
+		if strings.HasPrefix(name, prefix) {
+			matches = append(matches, lead+name)
+		}
+	}
+	return matches
+}
+
+func (m *model) completeCommand(backward bool) {
+	if len(m.completions) == 0 {
+		m.completions = commandMatches(m.input.Value())
+	}
+	n := len(m.completions)
+	if n == 0 {
+		return
+	}
+	i := slices.Index(m.completions, m.input.Value())
+	if backward {
+		if i < 0 {
+			i = 0
+		}
+		i = (i + n - 1) % n
+	} else {
+		i = (i + 1) % n
+	}
+	value := m.completions[i]
+	if n == 1 && value == "colorscheme" {
+		value += " "
+		m.completions = nil
+	}
+	m.input.SetValue(value)
+	m.input.CursorEnd()
+}
+
 func (m *model) setScheme(name string) bool {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if _, ok := palettes[name]; !ok {

@@ -116,6 +116,35 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPaletteCompletion(t *testing.T) {
+	m := model{input: textinput.New()}
+	m.key(tea.KeyPressMsg{Text: ":", Code: ':'})
+	tab := tea.KeyPressMsg{Code: tea.KeyTab}
+	back := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	m.key(tea.KeyPressMsg{Text: "c", Code: 'c'})
+	m.key(tab)
+	if got := m.input.Value(); got != "colorscheme " {
+		t.Fatalf("command completion: %q", got)
+	}
+	m.key(tea.KeyPressMsg{Text: "m", Code: 'm'})
+	for _, step := range []struct {
+		key  tea.KeyPressMsg
+		want string
+	}{{tab, "macchiato"}, {tab, "mocha"}, {back, "macchiato"}} {
+		m.key(step.key)
+		if got := m.input.Value(); got != "colorscheme "+step.want {
+			t.Fatalf("theme completion: %q", got)
+		}
+	}
+	m.key(tea.KeyPressMsg{Code: tea.KeyEsc})
+	m.key(tea.KeyPressMsg{Text: ":", Code: ':'})
+	m.key(tab)
+	m.key(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.mode != settingsMode {
+		t.Fatal("completed settings command did not execute")
+	}
+}
+
 func TestShiftEnterOpensActiveDownload(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.PDF")
 	if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
