@@ -113,11 +113,7 @@ func (m model) browserRows(accent, muted lipgloss.Style) []string {
 		if i == m.selected {
 			marker = "› "
 		}
-		icon := fileIcon(f.Name)
-		if _, tracked := m.history[f.Path]; tracked {
-			icon += " ↓"
-		}
-		text := marker + icon + "  " + clean(f.Name)
+		text := marker + fileIcon(f.Name) + "  " + clean(f.Name)
 		if listWidth >= 56 {
 			meta := clean(strings.Join(f.Course.Codes, "/"))
 			if !m.splitView() && f.Section != "" {
@@ -127,7 +123,12 @@ func (m model) browserRows(accent, muted lipgloss.Style) []string {
 			text = ansi.Truncate(text, nameWidth, "…")
 			text += strings.Repeat(" ", nameWidth-ansi.StringWidth(text)+2) + meta
 		}
-		text = ansi.Truncate(text, listWidth, "…")
+		if _, tracked := m.history[f.Path]; tracked && listWidth > 2 {
+			text = ansi.Truncate(text, listWidth-2, "…")
+			text += strings.Repeat(" ", listWidth-ansi.StringWidth(text)-1) + "↓"
+		} else {
+			text = ansi.Truncate(text, listWidth, "…")
+		}
 		if i == m.selected || selected {
 			text = accent.Render(text)
 		}
