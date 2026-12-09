@@ -152,7 +152,7 @@ type counter struct {
 
 func (c *counter) Write(p []byte) (int, error) { c.Add(int64(len(p))); return len(p), nil }
 
-func download(ctx context.Context, f file, dir string, progress *counter, courseFilenames bool) (string, error) {
+func download(ctx context.Context, f file, dir string, progress *counter, courseFilenames bool, digest io.Writer) (string, error) {
 	name := filepath.Base(f.Name)
 	if !filepath.IsLocal(name) || name == "." || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return "", fmt.Errorf("invalid filename")
@@ -200,7 +200,7 @@ func download(ctx context.Context, f file, dir string, progress *counter, course
 		return "", err
 	}
 	defer os.Remove(tmp.Name())
-	n, err := io.Copy(io.MultiWriter(tmp, progress), resp.Body)
+	n, err := io.Copy(io.MultiWriter(tmp, progress, digest), resp.Body)
 	closeErr := tmp.Close()
 	if err != nil {
 		return "", err

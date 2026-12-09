@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -173,7 +174,7 @@ func TestCourseFilenames(t *testing.T) {
 	f := file{Name: "notes.pdf", URL: srv.URL}
 	f.Course.Codes, f.Course.Title = []string{"CS101"}, "Data/Structures"
 	for i, want := range []string{"CS101-Data-Structures-notes.pdf", "CS101-Data-Structures-notes-1.pdf", "notes.pdf"} {
-		got, err := download(context.Background(), f, dir, new(counter), i < 2)
+		got, err := download(context.Background(), f, dir, new(counter), i < 2, io.Discard)
 		if err != nil || got != filepath.Join(dir, want) {
 			t.Fatalf("download: %s, %v", got, err)
 		}
@@ -223,15 +224,46 @@ func TestShiftEnterOpensActiveDownload(t *testing.T) {
 	if !m.openAfter["notes"] || len(m.queue) != 0 {
 		t.Fatal("Shift+Enter should open the active download without requeueing it")
 	}
-	next, cmd := m.Update(saved{path: path})
+	_, cmd := m.Update(saved{path: path})
 	if cmd == nil {
 		t.Fatal("completed download was not opened")
 	}
 	if _, ok := cmd().(openError); !ok {
 		t.Fatal("expected configured viewer failure")
 	}
-	m = next.(model)
-	if cmd := m.key(tea.KeyPressMsg{Code: 'o', Text: "o"}); cmd == nil || m.progress != nil {
-		t.Fatal("o should reuse the completed download")
+}
+
+func TestPersistentDownloadVerification(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "notes") }))
+	defer srv.Close()
+	history, dir := t.TempDir(), t.TempDir()
+	f := file{Path: "course/notes", URL: srv.URL, Name: "notes.pdf"}
+	get := func() saved {
+		t.Helper()
+		result := ensureDownload(context.Background(), f, dir, history, new(counter), false)
+		if result.err != nil || result.historyErr != nil {
+			t.Fatalf("download: %+v", result)
+		}
+		return result
+	}
+	first := get()
+	dir = t.TempDir()
+	f.URL = "invalid" // A verified local hit must not contact the archive.
+	if hit := get(); !hit.reused || hit.path != first.path {
+		t.Fatalf("expected verified local file: %+v", hit)
+	}
+	f.URL = srv.URL
+	if err := os.WriteFile(first.path, []byte("edits"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	second := get()
+	if second.reused || filepath.Dir(second.path) != dir {
+		t.Fatalf("same-size edit was not detected: %+v", second)
+	}
+	if err := os.Remove(second.path); err != nil {
+		t.Fatal(err)
+	}
+	if result := get(); result.reused {
+		t.Fatal("missing local file reported as present")
 	}
 }

@@ -23,8 +23,10 @@ type catalog struct {
 }
 type indexDue time.Time
 type saved struct {
-	path string
-	err  error
+	path       string
+	err        error
+	historyErr error
+	reused     bool
 }
 type tick struct{ progress *counter }
 
@@ -59,7 +61,6 @@ type model struct {
 	settingRow              int
 	completions             []string
 	openAfter               map[string]bool
-	localFiles              map[string]string
 	files                   []file
 	results                 []int
 	selected, width, height int
@@ -120,7 +121,6 @@ func (m model) selection() (int, int) {
 }
 
 func (m *model) enqueue(open bool) tea.Cmd {
-	var cmds []tea.Cmd
 	seen := make(map[string]bool, len(m.queue)+1)
 	if m.progress != nil {
 		seen[m.activePath] = true
@@ -132,14 +132,6 @@ func (m *model) enqueue(open bool) tea.Cmd {
 	for _, id := range m.results[first : last+1] {
 		f := m.files[id]
 		if open {
-			if !seen[f.Path] {
-				if path := m.localFiles[f.Path]; path != "" {
-					if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-						cmds = append(cmds, openFile(path, m.cfg))
-						continue
-					}
-				}
-			}
 			if m.openAfter == nil {
 				m.openAfter = make(map[string]bool)
 			}
@@ -152,9 +144,9 @@ func (m *model) enqueue(open bool) tea.Cmd {
 	}
 	m.mode = normal
 	if m.progress == nil && len(m.queue) > 0 {
-		cmds = append(cmds, m.startNext())
+		return m.startNext()
 	}
-	return tea.Batch(cmds...)
+	return nil
 }
 
 func (m *model) startNext() tea.Cmd {
@@ -169,9 +161,9 @@ func (m *model) startNext() tea.Cmd {
 	}
 	m.progress, m.cancel, m.downloading, m.activePath = p, cancel, f.Name, f.Path
 	dir, courseFilenames := m.dir, m.cfg.CourseFilenames
+	historyDir := filepath.Join(filepath.Dir(m.configPath), "downloads")
 	return tea.Batch(pulse(p), func() tea.Msg {
-		path, err := download(ctx, f, dir, p, courseFilenames)
-		return saved{path, err}
+		return ensureDownload(ctx, f, dir, historyDir, p, courseFilenames)
 	})
 }
 
@@ -239,10 +231,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "Download failed: " + v.err.Error()
 		} else {
 			m.status = "Saved " + v.path
-			if m.localFiles == nil {
-				m.localFiles = make(map[string]string)
+			if v.reused {
+				m.status = "Already downloaded: " + v.path
+			} else if v.historyErr != nil {
+				m.status += " (history not saved: " + v.historyErr.Error() + ")"
 			}
-			m.localFiles[m.activePath] = v.path
 			if m.openAfter[m.activePath] {
 				open = openFile(v.path, m.cfg)
 			}
