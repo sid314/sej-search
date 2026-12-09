@@ -40,6 +40,8 @@ const (
 	commandMode
 	settingsMode
 	settingEdit
+	downloadsMode
+	locateMode
 )
 
 func pulse(p *counter) tea.Cmd {
@@ -60,6 +62,8 @@ type model struct {
 	loadingIndex            bool
 	indexChecked, nextIndex time.Time
 	settingRow              int
+	panelRow                int
+	locating                string
 	completions             []string
 	openAfter               map[string]bool
 	history                 map[string]downloadRecord
@@ -168,6 +172,10 @@ func (m *model) startNext() tea.Cmd {
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
+	case located:
+		m.applyLocation(v)
+	case libraryNotice:
+		m.status = string(v)
 	case historyLoaded:
 		for path, r := range m.history {
 			v[path] = r
@@ -267,7 +275,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd := m.key(v)
 		return m, cmd
 	}
-	if m.mode == searchMode || m.mode == commandMode || m.mode == settingEdit {
+	if m.mode == searchMode || m.mode == commandMode || m.mode == settingEdit || m.mode == locateMode {
 		cmd := m.edit(msg)
 		return m, cmd
 	}
@@ -306,6 +314,9 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 	}
 	if key == "ctrl+c" {
 		return m.quit()
+	}
+	if m.mode == downloadsMode || m.mode == locateMode {
+		return m.downloadsKey(v, key)
 	}
 	if m.mode == settingsMode || m.mode == settingEdit {
 		return m.settingsKey(v, key)
@@ -435,6 +446,10 @@ func (m model) View() tea.View {
 	accent := lipgloss.NewStyle().Foreground(lipgloss.Color(p.accent)).Bold(true)
 	muted := lipgloss.NewStyle().Foreground(lipgloss.Color(p.muted))
 	clip := func(s string) string { return ansi.Truncate(clean(s), max(1, m.width), "…") }
+	if m.mode == downloadsMode || m.mode == locateMode {
+		view.SetContent(m.downloadsView(accent, muted))
+		return view
+	}
 	if m.mode == settingsMode || m.mode == settingEdit {
 		view.SetContent(m.settingsView(accent, muted, clip))
 		return view
