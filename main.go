@@ -311,8 +311,8 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 		return m.settingsKey(v, key)
 	}
 	if m.mode == searchMode || m.mode == commandMode {
-		if m.mode == commandMode && (key == "tab" || key == "shift+tab") {
-			m.completeCommand(key == "shift+tab")
+		if key == "tab" || key == "shift+tab" {
+			m.completeInput(key == "shift+tab")
 			return nil
 		}
 		m.completions = nil
@@ -482,7 +482,7 @@ func (m model) View() tea.View {
 		first, last := m.selection()
 		badge, help = fmt.Sprintf("VISUAL · %d", last-first+1), []shortcut{{"Enter", "save selection"}, {"o", "open"}, {"Esc", "cancel"}}
 	case searchMode:
-		badge, help = "SEARCH", []shortcut{{"Enter", "browse matches"}, {"Esc", "cancel"}}
+		badge, help = "SEARCH", []shortcut{{"Enter", "browse matches"}, {"Tab", "complete filter"}, {"Esc", "cancel"}}
 	case commandMode:
 		badge, help = "COMMAND", []shortcut{{"Tab", "complete"}, {"Shift+Tab", "previous"}, {"Enter", "run"}, {"Esc", "close"}}
 		choices := m.completions

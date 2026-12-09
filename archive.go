@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -120,11 +121,28 @@ func score(term, field string) int {
 }
 
 func search(files []file, query string) []int {
-	terms := strings.Fields(strings.ToLower(query))
+	var terms []string
+	var filters []searchFilter
+	for _, token := range strings.Fields(strings.ToLower(query)) {
+		key, value, ok := strings.Cut(token, ":")
+		if ok && slices.Contains(filterKeys, key) {
+			if key == "ext" {
+				value = strings.TrimPrefix(value, ".")
+			}
+			filters = append(filters, searchFilter{key, value})
+		} else {
+			terms = append(terms, token)
+		}
+	}
 	ids := make([]int, 0, len(files))
 	scores := make([]int, len(files))
 nextFile:
 	for i, f := range files {
+		for _, filter := range filters {
+			if !filter.matches(f) {
+				continue nextFile
+			}
+		}
 		for _, term := range terms {
 			best := 0
 			for j, field := range f.fields {

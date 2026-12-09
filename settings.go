@@ -179,9 +179,13 @@ func commandMatches(value string) []string {
 	return matches
 }
 
-func (m *model) completeCommand(backward bool) {
+func (m *model) completeInput(backward bool) {
 	if len(m.completions) == 0 {
-		m.completions = commandMatches(m.input.Value())
+		if m.mode == searchMode {
+			m.completions = filterCompletions(m.input.Value(), m.files)
+		} else {
+			m.completions = commandMatches(m.input.Value())
+		}
 	}
 	n := len(m.completions)
 	if n == 0 {
@@ -203,6 +207,12 @@ func (m *model) completeCommand(backward bool) {
 	}
 	m.input.SetValue(value)
 	m.input.CursorEnd()
+	if m.mode == searchMode {
+		m.filter(value)
+		if strings.HasSuffix(value, ":") && n == 1 {
+			m.completions = nil
+		}
+	}
 }
 
 func (m *model) setScheme(name string) bool {
