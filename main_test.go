@@ -14,6 +14,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestModalKeys(t *testing.T) {
@@ -121,6 +122,29 @@ func TestSettingsRoundTrip(t *testing.T) {
 	actual, err := loadConfig(path, home)
 	if err != nil || actual.DownloadDir != dir || actual.Colorscheme != "latte" || actual.Programs[".pdf"] != "my viewer" || m.dir != dir || actual.CacheInterval != "6h" || actual.CourseFilenames {
 		t.Fatalf("reloaded config: %+v, %v", actual, err)
+	}
+}
+
+func TestBrowserFitsTerminal(t *testing.T) {
+	f := file{Name: "週報.pdf", Path: strings.Repeat("lectures/", 20) + "週報.pdf"}
+	f.Course.Title = strings.Repeat("Algorithms ", 12)
+	m := model{files: []file{f}, cfg: config{Colorscheme: "mocha"}}
+	m.filter("")
+	for _, dims := range [][2]int{{32, 8}, {80, 24}, {104, 19}, {160, 42}} {
+		m.width, m.height = dims[0], dims[1]
+		content := ansi.Strip(m.View().Content)
+		lines := strings.Split(content, "\n")
+		if len(lines) != m.height || !strings.Contains(content, f.Name) || !strings.HasSuffix(lines[len(lines)-1], "NORMAL") {
+			t.Fatalf("unexpected layout at %v: %q", dims, lines)
+		}
+		for _, line := range lines {
+			if ansi.StringWidth(line) > m.width {
+				t.Fatalf("line overflow at %v: %q", dims, line)
+			}
+		}
+		if m.splitView() && !strings.Contains(content, " │ FILE DETAILS") {
+			t.Fatalf("missing details pane at %v", dims)
+		}
 	}
 }
 

@@ -291,6 +291,7 @@ func (m *model) settingsKey(v tea.KeyPressMsg, key string) tea.Cmd {
 		}
 		m.mode = settingEdit
 		m.input.Prompt = "> "
+		m.input.Placeholder = ""
 		value := ""
 		switch m.settingRow {
 		case 0:

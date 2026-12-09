@@ -78,7 +78,7 @@ func (m model) fetch(force bool) tea.Cmd {
 	ttl, _ := time.ParseDuration(m.cfg.CacheInterval)
 	return func() tea.Msg { return loadIndex(m.ctx, catalogURL, m.cachePath, ttl, force) }
 }
-func (m model) Init() tea.Cmd { return m.fetch(false) }
+func (m model) Init() tea.Cmd { return tea.Batch(m.fetch(false), textinput.Blink) }
 
 func (m *model) refreshIndex() tea.Cmd {
 	if m.loadingIndex {
@@ -96,18 +96,15 @@ func (m *model) scheduleIndex() tea.Cmd {
 	return tea.Tick(time.Until(due), func(time.Time) tea.Msg { return indexDue(due) })
 }
 func (m model) rows() int {
-	reserved := 3 // archive header, result count, mode line
-	if m.mode == searchMode || m.mode == commandMode || m.query != "" {
-		reserved++
-	}
+	reserved := 4 // masthead, prompt, result count, mode line
 	if m.mode == commandMode {
 		reserved++ // completion hints
 	}
 	if m.progress != nil || m.status != "" {
 		reserved++
 	}
-	if m.height >= 12 {
-		reserved += 4 // selected file details
+	if m.height >= 12 && !m.splitView() {
+		reserved += 7 // details heading and up to six metadata rows
 	}
 	return max(1, m.height-reserved)
 }
@@ -348,9 +345,12 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 		}
 	case "/", ":":
 		m.input.Prompt = key
+		m.input.Placeholder = "command"
 		m.input.SetValue("")
 		m.mode = commandMode
 		if key == "/" {
+			m.input.Prompt = "  "
+			m.input.Placeholder = "search files or courses"
 			m.mode, m.beforeSearch = searchMode, m.selected
 			m.input.SetValue(m.query)
 			m.input.CursorEnd()
@@ -426,8 +426,12 @@ func (m model) View() tea.View {
 		view.SetContent(m.settingsView(accent, clip))
 		return view
 	}
-	lines := []string{accent.Render(clip("󰉋  SEJ SEARCH    Archive"))}
-	label := fmt.Sprintf("󰈙  %d matches    %d files", len(m.results), len(m.files))
+	count := fmt.Sprintf("%d files", len(m.files))
+	if len(m.results) != len(m.files) {
+		count = fmt.Sprintf("%d of %d files", len(m.results), len(m.files))
+	}
+	lines := []string{m.header("󰉋  Archive", count, accent, muted)}
+	label := ""
 	switch {
 	case m.loadErr != nil:
 		label = "Index failed: " + m.loadErr.Error()
@@ -436,61 +440,38 @@ func (m model) View() tea.View {
 	case len(m.results) == 0:
 		label = "No matches. Try a shorter name or course code."
 	}
-	lines = append(lines, muted.Render(clip(label)))
 	if m.mode == searchMode || m.mode == commandMode {
-		lines = append(lines, m.input.View())
-	} else if m.query != "" {
-		lines = append(lines, clip("  "+m.query))
+		lines = append(lines, ansi.Truncate("  "+m.input.View(), max(1, m.width), "…"))
+	} else if m.query == "" {
+		lines = append(lines, muted.Render(clip("    / to search")))
+	} else {
+		lines = append(lines, clip("    "+m.query))
 	}
-	start := m.selected / m.rows() * m.rows()
-	first, last := m.selection()
-	for i := start; i < min(start+m.rows(), len(m.results)); i++ {
-		f := m.files[m.results[i]]
-		text := f.Name
-		if m.width >= 65 {
-			left := m.width * 3 / 5
-			name := ansi.Truncate(clean(text), left, "…")
-			text = name + strings.Repeat(" ", left-ansi.StringWidth(name)) + "  " + strings.Join(f.Course.Codes, "/") + "  " + f.Section
-		}
-		if m.mode == visual && i >= first && i <= last {
-			marker := "  ▪ "
-			if i == m.selected {
-				marker = "› ▪ "
-			}
-			lines = append(lines, accent.Render(clip(marker+text)))
-		} else if i == m.selected {
-			lines = append(lines, accent.Render(clip("  "+text)))
-		} else {
-			lines = append(lines, clip("   "+text))
-		}
-	}
-	if len(m.results) > 0 && m.height >= 12 {
-		f := m.files[m.results[m.selected]]
-		sem := ""
-		if f.Semester > 0 {
-			sem = fmt.Sprintf(" · Sem %d", f.Semester)
-		}
-		details := strings.TrimSpace(strings.Join(f.Course.Codes, "/") + " " + f.Course.Title)
-		lines = append(lines, "", accent.Render(clip("󰑴  "+details)), clip(size(f.Size)+" · "+f.Branch+sem+" · "+f.Section), muted.Render(clip("  "+f.Path)))
-	}
+	lines = append(lines, muted.Render(clip(label)))
+	lines = append(lines, m.browserRows(accent, muted)...)
 	status := m.status
 	if m.progress != nil {
 		status = m.queueProgress()
 	}
 	if status != "" {
-		lines = append(lines, clip(status))
+		icon := ""
+		if m.progress != nil {
+			icon = ""
+		}
+		lines = append(lines, accent.Render(clip(icon+"  "+status)))
 	}
-	badge, help := "NORMAL", ": commands · / search · v select · Enter save · o open"
+	badge, help := "NORMAL", []shortcut{{"Enter", "save"}, {"o", "open"}, {"/", "search"}, {"v", "select"}, {":", "commands"}}
 	if m.loadErr != nil {
-		help = "Ctrl+R retry · :q quit"
+		help = []shortcut{{"Ctrl+R", "retry"}, {":q", "quit"}}
 	}
 	switch m.mode {
 	case visual:
-		badge, help = "VISUAL", fmt.Sprintf("%d selected · Enter download · o open · Esc cancel", last-first+1)
+		first, last := m.selection()
+		badge, help = fmt.Sprintf("VISUAL · %d", last-first+1), []shortcut{{"Enter", "save selection"}, {"o", "open"}, {"Esc", "cancel"}}
 	case searchMode:
-		badge, help = "SEARCH", "Type to filter · Enter apply · Esc restore"
+		badge, help = "SEARCH", []shortcut{{"Enter", "browse matches"}, {"Esc", "cancel"}}
 	case commandMode:
-		badge, help = "COMMAND", "Tab complete · Shift+Tab previous · Enter run · Esc close"
+		badge, help = "COMMAND", []shortcut{{"Tab", "complete"}, {"Shift+Tab", "previous"}, {"Enter", "run"}, {"Esc", "close"}}
 		choices := m.completions
 		if len(choices) == 0 {
 			choices = commandMatches(m.input.Value())
@@ -504,16 +485,42 @@ func (m model) View() tea.View {
 		}
 	}
 	if m.pendingG {
-		help = "g…  Press g again to jump to the first result"
+		help = []shortcut{{"g", "jump to first result"}}
 	}
-	footer := accent.Render(" "+badge+"  ") + muted.Render(help)
+	view.SetContent(m.withFooter(lines, badge, help, accent, muted))
+	return view
+}
+
+func (m model) header(title, detail string, accent, muted lipgloss.Style) string {
+	title = "  " + title
+	gap := m.width - ansi.StringWidth(title) - ansi.StringWidth(detail) - 2
+	if gap < 3 {
+		return accent.Render(ansi.Truncate(title, max(1, m.width), "…"))
+	}
+	return accent.Render(title) + strings.Repeat(" ", gap) + muted.Render(detail)
+}
+
+type shortcut struct{ key, action string }
+
+func (m model) withFooter(lines []string, badge string, help []shortcut, accent, muted lipgloss.Style) string {
+	footer := "  "
+	for _, h := range help {
+		item := accent.Render("["+h.key+"]") + " " + muted.Render(h.action)
+		if ansi.StringWidth(footer)+ansi.StringWidth(item)+ansi.StringWidth(badge)+5 > m.width {
+			break
+		}
+		footer += item + "   "
+	}
+	footer += strings.Repeat(" ", max(0, m.width-ansi.StringWidth(footer)-ansi.StringWidth(badge)-2)) + muted.Render(badge)
 	maxLines := max(0, m.height-1)
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
+	}
 	for len(lines) < maxLines {
 		lines = append(lines, "")
 	}
 	lines = append(lines, ansi.Truncate(footer, max(1, m.width), "…"))
-	view.SetContent(strings.Join(lines, "\n"))
-	return view
+	return strings.Join(lines, "\n")
 }
 
 func main() {
@@ -533,11 +540,14 @@ func main() {
 	defer cancel()
 	input := textinput.New()
 	input.SetVirtualCursor(true)
+	input.Prompt = "  "
+	input.Placeholder = "search files or courses"
+	input.Focus()
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
 		cacheDir = filepath.Join(home, ".cache")
 	}
-	m := model{ctx: ctx, input: input, cfg: cfg, configPath: path, cachePath: filepath.Join(cacheDir, "sej-search", "files.json"), loadingIndex: true, dir: *dir, width: 80, height: 24}
+	m := model{ctx: ctx, mode: searchMode, input: input, cfg: cfg, configPath: path, cachePath: filepath.Join(cacheDir, "sej-search", "files.json"), loadingIndex: true, dir: *dir, width: 80, height: 24}
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

@@ -1,0 +1,185 @@
+package main
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+func (m model) splitView() bool { return m.width >= 100 && m.height >= 18 }
+
+func fileIcon(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".pdf":
+		return ""
+	case ".zip", ".rar", ".7z", ".gz":
+		return ""
+	case ".ppt", ".pptx", ".pptm", ".pps", ".ppsx", ".odp", ".key":
+		return ""
+	case ".doc", ".docx", ".docm", ".odt", ".rtf", ".pages":
+		return ""
+	case ".xls", ".xlsx", ".xlsm", ".ods", ".numbers", ".csv", ".tsv":
+		return ""
+	case ".txt", ".rst", ".log":
+		return ""
+	case ".md", ".markdown", ".mdx":
+		return ""
+	case ".tex", ".sty", ".bib":
+		return ""
+	case ".epub", ".mobi", ".azw", ".azw3", ".djvu":
+		return ""
+
+	case ".py", ".pyi", ".pyw", ".ipynb":
+		return ""
+	case ".go":
+		return ""
+	case ".rs":
+		return ""
+	case ".c", ".h":
+		return ""
+	case ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx":
+		return ""
+	case ".cs":
+		return "󰌛"
+	case ".java", ".jar":
+		return ""
+	case ".kt", ".kts":
+		return ""
+	case ".swift":
+		return ""
+	case ".js", ".mjs", ".cjs":
+		return ""
+	case ".ts", ".mts", ".cts":
+		return ""
+	case ".jsx", ".tsx":
+		return ""
+	case ".html", ".htm":
+		return ""
+	case ".css", ".scss", ".sass", ".less":
+		return ""
+	case ".php":
+		return ""
+	case ".rb", ".erb":
+		return ""
+	case ".lua":
+		return ""
+	case ".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd":
+		return ""
+	case ".sql":
+		return ""
+	case ".json", ".jsonl", ".yaml", ".yml", ".toml", ".xml":
+		return ""
+	case ".r", ".jl", ".m", ".dart", ".hs", ".scala", ".pl", ".ex", ".exs", ".zig", ".asm", ".f90":
+		return ""
+
+	case ".png", ".apng", ".jpg", ".jpeg", ".jfif", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".avif", ".heic", ".heif", ".ico", ".dng", ".raw":
+		return ""
+	case ".svg", ".svgz", ".eps", ".ai":
+		return ""
+	case ".psd", ".xcf", ".kra":
+		return "󰌨"
+	case ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".flv", ".mpg", ".mpeg", ".ogv", ".3gp", ".m2ts", ".vob":
+		return ""
+	default:
+		return ""
+	}
+}
+
+func (m model) browserRows(accent, muted lipgloss.Style) []string {
+	count := m.rows()
+	if len(m.results) == 0 {
+		if m.files != nil && count >= 5 && m.width >= 10 {
+			return []string{"", muted.Render("   ╭────╮"), muted.Render("   │   │"), muted.Render("   ╰────╯")}
+		}
+		return nil
+	}
+	listWidth := max(1, m.width)
+	if m.splitView() {
+		listWidth -= min(46, m.width/3) + 3
+	}
+	start := m.selected / count * count
+	first, last := m.selection()
+	rows := make([]string, count)
+	for i := start; i < min(start+count, len(m.results)); i++ {
+		f := m.files[m.results[i]]
+		marker := "  "
+		selected := m.mode == visual && i >= first && i <= last
+		if selected {
+			marker = "▪ "
+		}
+		if i == m.selected {
+			marker = "› "
+		}
+		text := marker + fileIcon(f.Name) + "  " + clean(f.Name)
+		if listWidth >= 56 {
+			meta := clean(strings.Join(f.Course.Codes, "/"))
+			if !m.splitView() && f.Section != "" {
+				meta = strings.TrimSpace(meta + "  " + clean(f.Section))
+			}
+			nameWidth := listWidth * 2 / 3
+			text = ansi.Truncate(text, nameWidth, "…")
+			text += strings.Repeat(" ", nameWidth-ansi.StringWidth(text)+2) + meta
+		}
+		text = ansi.Truncate(text, listWidth, "…")
+		if i == m.selected || selected {
+			text = accent.Render(text)
+		}
+		rows[i-start] = text
+	}
+
+	f := m.files[m.results[m.selected]]
+	if !m.splitView() && m.height < 12 {
+		return rows
+	}
+	panelWidth := listWidth
+	panel := []string{muted.Render(ansi.Truncate("FILE DETAILS", panelWidth, "…"))}
+	if m.splitView() {
+		panelWidth = m.width - listWidth - 3
+		panel = append(panel, accent.Render(ansi.Truncate(fileIcon(f.Name)+"  "+clean(f.Name), panelWidth, "…")), "")
+	}
+	extraLines := max(0, count-len(panel)-6)
+	add := func(label, value string) {
+		if value == "" {
+			return
+		}
+		prefix := fmt.Sprintf("%-9s", label)
+		value = clean(value)
+		if m.splitView() {
+			width := panelWidth - len(prefix)
+			lines := strings.Split(ansi.Wrap(value, width, ""), "\n")
+			if len(lines) > extraLines+1 {
+				lines = lines[:extraLines+1]
+				last := len(lines) - 1
+				lines[last] = ansi.Truncate(lines[last], width-1, "") + "…"
+			}
+			extraLines -= len(lines) - 1
+			panel = append(panel, muted.Render(prefix)+lines[0])
+			for _, line := range lines[1:] {
+				panel = append(panel, strings.Repeat(" ", len(prefix))+line)
+			}
+			return
+		}
+		panel = append(panel, ansi.Truncate(muted.Render(prefix)+value, panelWidth, "…"))
+	}
+	add("Codes", strings.Join(f.Course.Codes, " / "))
+	add("Course", f.Course.Title)
+	add("Size", size(f.Size))
+	add("Branch", f.Branch)
+	add("Section", f.Section)
+	if f.Semester > 0 {
+		add("Semester", fmt.Sprint(f.Semester))
+	}
+	if !m.splitView() {
+		return append(rows, panel...)
+	}
+	for i, row := range rows {
+		rows[i] = row + strings.Repeat(" ", listWidth-ansi.StringWidth(row)) + muted.Render(" │ ")
+		if i < len(panel) {
+			rows[i] += panel[i]
+		}
+	}
+	return rows
+}
