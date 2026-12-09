@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -108,11 +112,47 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 	dir := filepath.Join(home, "my downloads")
 	edit(0, dir)
-	edit(2, "PDF = my viewer")
+	edit(firstOpenerRow, "PDF = my viewer")
+	edit(2, "6h")
 	m.command("colorscheme latte")
 	actual, err := loadConfig(path, home)
-	if err != nil || actual.DownloadDir != dir || actual.Colorscheme != "latte" || actual.Programs[".pdf"] != "my viewer" || m.dir != dir {
+	if err != nil || actual.DownloadDir != dir || actual.Colorscheme != "latte" || actual.Programs[".pdf"] != "my viewer" || m.dir != dir || actual.CacheInterval != "6h" {
 		t.Fatalf("reloaded config: %+v, %v", actual, err)
+	}
+}
+
+func TestIndexCache(t *testing.T) {
+	responses := make(chan string, 3)
+	for _, data := range []string{`{"files":[{"name":"one"}]}`, `{"files":[{"name":"two"}]}`, `{`} {
+		responses <- data
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case data := <-responses:
+			fmt.Fprint(w, data)
+		default:
+			t.Error("unexpected request")
+		}
+	}))
+	defer srv.Close()
+	path := filepath.Join(t.TempDir(), "cache", "files.json")
+	check := func(force, wantErr bool, name string) {
+		t.Helper()
+		result := loadIndex(context.Background(), srv.URL, path, time.Hour, force)
+		if (result.err != nil) != wantErr || len(search(result.files, name)) != 1 || result.files[0].Name != name {
+			t.Fatalf("index: %+v", result)
+		}
+	}
+	check(false, false, "one")
+	check(false, false, "one")
+	check(true, false, "two")
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	check(false, true, "two")
+	if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), `"two"`) {
+		t.Fatalf("failed refresh damaged cache: %q, %v", data, err)
 	}
 }
 

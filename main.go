@@ -17,9 +17,11 @@ import (
 )
 
 type catalog struct {
-	files []file
-	err   error
+	files   []file
+	err     error
+	checked time.Time
 }
+type indexDue time.Time
 type saved struct {
 	path string
 	err  error
@@ -51,6 +53,9 @@ type model struct {
 	dir                     string
 	cfg                     config
 	configPath              string
+	cachePath               string
+	loadingIndex            bool
+	indexChecked, nextIndex time.Time
 	settingRow              int
 	completions             []string
 	openAfter               map[string]bool
@@ -68,8 +73,27 @@ type model struct {
 	quitting                bool
 }
 
-func (m model) fetch() tea.Msg { f, e := load(m.ctx); return catalog{f, e} }
-func (m model) Init() tea.Cmd  { return m.fetch }
+func (m model) fetch(force bool) tea.Cmd {
+	ttl, _ := time.ParseDuration(m.cfg.CacheInterval)
+	return func() tea.Msg { return loadIndex(m.ctx, catalogURL, m.cachePath, ttl, force) }
+}
+func (m model) Init() tea.Cmd { return m.fetch(false) }
+
+func (m *model) refreshIndex() tea.Cmd {
+	if m.loadingIndex {
+		return nil
+	}
+	m.loadingIndex = true
+	m.status = "Updating archive index…"
+	return m.fetch(true)
+}
+
+func (m *model) scheduleIndex() tea.Cmd {
+	ttl, _ := time.ParseDuration(m.cfg.CacheInterval)
+	due := m.indexChecked.Add(ttl)
+	m.nextIndex = due
+	return tea.Tick(time.Until(due), func(time.Time) tea.Msg { return indexDue(due) })
+}
 func (m model) rows() int {
 	reserved := 3 // archive header, result count, mode line
 	if m.mode == searchMode || m.mode == commandMode || m.query != "" {
@@ -156,13 +180,51 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 		m.input.SetWidth(max(1, v.Width-5))
-	case catalog:
-		m.files, m.loadErr = v.files, v.err
-		if m.mode == searchMode {
-			m.filter(m.input.Value())
-		} else {
-			m.filter(m.query)
+	case indexDue:
+		if m.nextIndex.Equal(time.Time(v)) && !m.loadingIndex {
+			m.loadingIndex = true
+			return m, m.fetch(false)
 		}
+	case catalog:
+		m.loadingIndex, m.indexChecked = false, v.checked
+		if v.files != nil {
+			var selected, anchor string
+			if len(m.results) > 0 {
+				selected = m.files[m.results[m.selected]].Path
+				if m.mode == visual {
+					anchor = m.files[m.results[m.anchor]].Path
+				}
+			}
+			m.files = v.files
+			query := m.query
+			if m.mode == searchMode {
+				query = m.input.Value()
+			}
+			m.filter(query)
+			m.anchor = 0
+			for i, id := range m.results {
+				if m.files[id].Path == selected {
+					m.selected = i
+				}
+				if m.files[id].Path == anchor {
+					m.anchor = i
+				}
+			}
+			if m.mode == visual && len(m.results) == 0 {
+				m.mode = normal
+			}
+		}
+		m.loadErr = nil
+		if v.err != nil {
+			if m.files == nil {
+				m.loadErr = v.err
+			}
+			m.status = "Index update: " + v.err.Error()
+		} else if m.status == "Updating archive index…" || strings.HasPrefix(m.status, "Index update: ") {
+			m.status = "Archive index updated"
+		}
+		cmd := m.scheduleIndex()
+		return m, cmd
 	case saved:
 		m.cancel()
 		if v.err == nil {
@@ -307,8 +369,7 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 		}
 	case "ctrl+r":
 		if m.loadErr != nil {
-			m.loadErr = nil
-			return m.fetch
+			return m.refreshIndex()
 		}
 	}
 	return nil
@@ -479,7 +540,11 @@ func main() {
 	defer cancel()
 	input := textinput.New()
 	input.SetVirtualCursor(true)
-	m := model{ctx: ctx, input: input, cfg: cfg, configPath: path, dir: *dir, width: 80, height: 24}
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		cacheDir = filepath.Join(home, ".cache")
+	}
+	m := model{ctx: ctx, input: input, cfg: cfg, configPath: path, cachePath: filepath.Join(cacheDir, "sej-search", "files.json"), loadingIndex: true, dir: *dir, width: 80, height: 24}
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

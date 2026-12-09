@@ -11,15 +11,17 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
 
 type config struct {
-	DownloadDir string            `json:"download_directory"`
-	Colorscheme string            `json:"colorscheme"`
-	Programs    map[string]string `json:"programs"`
+	DownloadDir   string            `json:"download_directory"`
+	Colorscheme   string            `json:"colorscheme"`
+	Programs      map[string]string `json:"programs"`
+	CacheInterval string            `json:"index_refresh_interval"`
 }
 
 type palette struct{ text, accent, muted string }
@@ -35,7 +37,7 @@ var palettes = map[string]palette{
 }
 
 func loadConfig(path, home string) (config, error) {
-	cfg := config{filepath.Join(home, "Downloads"), "mocha", map[string]string{}}
+	cfg := config{DownloadDir: filepath.Join(home, "Downloads"), Colorscheme: "mocha", Programs: map[string]string{}, CacheInterval: "24h"}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return cfg, cfg.save(path)
@@ -52,22 +54,31 @@ func loadConfig(path, home string) (config, error) {
 	if cfg.Programs == nil {
 		cfg.Programs = map[string]string{}
 	}
+	if d, err := time.ParseDuration(cfg.CacheInterval); err != nil || d <= 0 {
+		return cfg, errors.New("index_refresh_interval must be a positive duration, e.g. 24h")
+	}
 	return cfg, nil
 }
 
 func (c config) save(path string) error {
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeAtomic(path, append(data, '\n'))
+}
+
+func writeAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".config-*")
+	f, err := os.CreateTemp(dir, ".sej-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	enc := json.NewEncoder(f)
-	enc.SetIndent("", "  ")
-	err = enc.Encode(c)
+	_, err = f.Write(data)
 	closeErr := f.Close()
 	if err != nil {
 		return err
@@ -129,6 +140,8 @@ func (m *model) command(value string) tea.Cmd {
 		return m.quit()
 	case len(args) == 1 && args[0] == "settings":
 		m.mode, m.settingRow, m.status = settingsMode, 0, ""
+	case len(args) == 1 && args[0] == "update":
+		return m.refreshIndex()
 	case args[0] == "colorscheme":
 		if len(args) == 2 {
 			m.setScheme(args[1])
@@ -149,7 +162,7 @@ func commandMatches(value string) []string {
 	if hasArg && command != "colorscheme" {
 		return nil
 	}
-	options := []string{"settings", "colorscheme", "q", "quit"}
+	options := []string{"settings", "colorscheme", "update", "q", "quit"}
 	prefix, lead := command, ""
 	if hasArg {
 		options = slices.Sorted(maps.Keys(palettes))
@@ -202,7 +215,7 @@ func (m *model) setScheme(name string) bool {
 }
 
 func (m model) settingsView(accent lipgloss.Style, clip func(string) string) string {
-	rows := []string{"  Download directory   " + m.cfg.DownloadDir, "  Theme                " + m.cfg.Colorscheme}
+	rows := []string{"  Download directory   " + m.cfg.DownloadDir, "  Theme                " + m.cfg.Colorscheme, "Index refresh interval   " + m.cfg.CacheInterval}
 	for _, ext := range slices.Sorted(maps.Keys(m.cfg.Programs)) {
 		rows = append(rows, ext+"   "+m.cfg.Programs[ext])
 	}
@@ -226,13 +239,16 @@ func (m model) settingsView(accent lipgloss.Style, clip func(string) string) str
 	return strings.Join(lines, "\n")
 }
 
+const firstOpenerRow = 3
+
 func (m *model) settingsKey(v tea.KeyPressMsg, key string) tea.Cmd {
 	extensions := slices.Sorted(maps.Keys(m.cfg.Programs))
 	ext := ""
-	if m.settingRow >= 2 && m.settingRow < len(extensions)+2 {
-		ext = extensions[m.settingRow-2]
+	if m.settingRow >= firstOpenerRow && m.settingRow < len(extensions)+firstOpenerRow {
+		ext = extensions[m.settingRow-firstOpenerRow]
 	}
 	if m.mode == settingEdit {
+		oldInterval := m.cfg.CacheInterval
 		switch key {
 		case "enter":
 			if !m.saveField(ext) {
@@ -245,13 +261,16 @@ func (m *model) settingsKey(v tea.KeyPressMsg, key string) tea.Cmd {
 		}
 		m.input.Blur()
 		m.mode = settingsMode
+		if oldInterval != m.cfg.CacheInterval && !m.loadingIndex {
+			return m.scheduleIndex()
+		}
 		return nil
 	}
 	switch key {
 	case "esc":
 		m.mode = normal
 	case "j", "down":
-		m.settingRow = min(len(extensions)+2, m.settingRow+1)
+		m.settingRow = min(len(extensions)+firstOpenerRow, m.settingRow+1)
 	case "k", "up":
 		m.settingRow = max(0, m.settingRow-1)
 	case "d":
@@ -270,6 +289,8 @@ func (m *model) settingsKey(v tea.KeyPressMsg, key string) tea.Cmd {
 			value, m.status = m.cfg.DownloadDir, "Download directory (absolute path or ~/...)"
 		case 1:
 			value, m.status = m.cfg.Colorscheme, schemeHint
+		case 2:
+			value, m.status = m.cfg.CacheInterval, "Refresh interval (e.g. 30m, 24h, 168h)"
 		default:
 			m.status = "Use extension = executable, e.g. .pdf = evince"
 			if ext != "" {
@@ -303,6 +324,12 @@ func (m *model) saveField(oldExt string) bool {
 		cfg.DownloadDir = filepath.Clean(value)
 	case 1:
 		return m.setScheme(value)
+	case 2:
+		if d, err := time.ParseDuration(value); err != nil || d <= 0 {
+			m.status = "Enter a positive duration, e.g. 30m or 24h"
+			return false
+		}
+		cfg.CacheInterval = value
 	default:
 		ext, program, _ := strings.Cut(value, "=")
 		ext = "." + strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), "."))

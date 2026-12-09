@@ -45,16 +45,40 @@ func get(ctx context.Context, url string) (*http.Response, error) {
 	return resp, nil
 }
 
-func load(ctx context.Context) ([]file, error) {
+func loadIndex(ctx context.Context, url, path string, ttl time.Duration, force bool) catalog {
+	var cached []file
+	if data, err := os.ReadFile(path); err == nil {
+		cached, _ = parseIndex(data)
+		if cached != nil && !force {
+			if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) < ttl {
+				return catalog{files: cached, checked: info.ModTime()}
+			}
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	resp, err := get(ctx, catalogURL)
+	resp, err := get(ctx, url)
 	if err != nil {
-		return nil, err
+		return catalog{files: cached, err: err, checked: time.Now()}
 	}
 	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return catalog{files: cached, err: err, checked: time.Now()}
+	}
+	files, err := parseIndex(data)
+	if err != nil {
+		return catalog{files: cached, err: err, checked: time.Now()}
+	}
+	if err := writeAtomic(path, data); err != nil {
+		return catalog{files: files, err: fmt.Errorf("could not cache index: %w", err), checked: time.Now()}
+	}
+	return catalog{files: files, checked: time.Now()}
+}
+
+func parseIndex(raw []byte) ([]file, error) {
 	var data struct{ Files []file }
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := json.Unmarshal(raw, &data); err != nil {
 		return nil, err
 	}
 	if data.Files == nil {
