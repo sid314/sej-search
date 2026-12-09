@@ -66,6 +66,8 @@ type model struct {
 	indexChecked, nextIndex time.Time
 	settingRow              int
 	panelRow                int
+	helpVisible             bool
+	helpOffset              int
 	locating                string
 	completions             []string
 	openAfter               map[string]bool
@@ -326,6 +328,15 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 	if key == "ctrl+c" {
 		return m.quit()
 	}
+	if m.helpVisible {
+		m.helpKey(key)
+		return nil
+	}
+	typing := m.mode == searchMode || m.mode == commandMode || m.mode == settingEdit || m.mode == locateMode
+	if key == "f1" || key == "?" && !typing {
+		m.showHelp()
+		return nil
+	}
 	if m.mode == downloadsMode || m.mode == locateMode {
 		return m.downloadsKey(v, key)
 	}
@@ -464,6 +475,10 @@ func (m model) View() tea.View {
 	accent := lipgloss.NewStyle().Foreground(lipgloss.Color(p.accent)).Bold(true)
 	muted := lipgloss.NewStyle().Foreground(lipgloss.Color(p.muted))
 	clip := func(s string) string { return ansi.Truncate(clean(s), max(1, m.width), "…") }
+	if m.helpVisible {
+		view.SetContent(m.helpView(accent, muted))
+		return view
+	}
 	if m.mode == bookmarksMode {
 		view.SetContent(m.bookmarksView(accent, muted))
 		return view
@@ -514,7 +529,7 @@ func (m model) View() tea.View {
 		}
 		lines = append(lines, accent.Render(clip(icon+"  "+status)))
 	}
-	badge, help := "NORMAL", []shortcut{{"Enter", "save"}, {"o", "open"}, {"/", "search"}, {"v", "select"}, {":", "commands"}}
+	badge, help := "NORMAL", []shortcut{{"Enter", "save"}, {"o", "open"}, {"?", "help"}, {"/", "search"}, {"v", "select"}, {":", "commands"}}
 	if m.loadErr != nil {
 		help = []shortcut{{"Ctrl+R", "retry"}, {":q", "quit"}}
 	}

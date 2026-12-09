@@ -139,6 +139,8 @@ func (m *model) command(value string) tea.Cmd {
 		return nil
 	}
 	switch {
+	case len(args) == 1 && args[0] == "help":
+		m.showHelp()
 	case args[0] == "bookmark":
 		m.bookmark(strings.Join(args[1:], " "))
 	case len(args) == 1 && args[0] == "bookmarks":
@@ -173,7 +175,7 @@ func commandMatches(value string) []string {
 	if hasArg && command != "colorscheme" {
 		return nil
 	}
-	options := []string{"settings", "colorscheme", "update", "downloads", "queue", "bookmark", "bookmarks", "q", "quit"}
+	options := []string{"settings", "colorscheme", "update", "downloads", "queue", "bookmark", "bookmarks", "help", "q", "quit"}
 	prefix, lead := command, ""
 	if hasArg {
 		options = slices.Sorted(maps.Keys(palettes))
