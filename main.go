@@ -27,6 +27,7 @@ type saved struct {
 	err        error
 	historyErr error
 	reused     bool
+	record     downloadRecord
 }
 type tick struct{ progress *counter }
 
@@ -61,6 +62,7 @@ type model struct {
 	settingRow              int
 	completions             []string
 	openAfter               map[string]bool
+	history                 map[string]downloadRecord
 	files                   []file
 	results                 []int
 	selected, width, height int
@@ -78,7 +80,7 @@ func (m model) fetch(force bool) tea.Cmd {
 	ttl, _ := time.ParseDuration(m.cfg.CacheInterval)
 	return func() tea.Msg { return loadIndex(m.ctx, catalogURL, m.cachePath, ttl, force) }
 }
-func (m model) Init() tea.Cmd { return tea.Batch(m.fetch(false), textinput.Blink) }
+func (m model) Init() tea.Cmd { return tea.Batch(m.fetch(false), m.loadHistory, textinput.Blink) }
 
 func (m *model) refreshIndex() tea.Cmd {
 	if m.loadingIndex {
@@ -158,7 +160,7 @@ func (m *model) startNext() tea.Cmd {
 	}
 	m.progress, m.cancel, m.downloading, m.activePath = p, cancel, f.Name, f.Path
 	dir, courseFilenames := m.dir, m.cfg.CourseFilenames
-	historyDir := filepath.Join(filepath.Dir(m.configPath), "downloads")
+	historyDir := m.historyDir()
 	return tea.Batch(pulse(p), func() tea.Msg {
 		return ensureDownload(ctx, f, dir, historyDir, p, courseFilenames)
 	})
@@ -166,6 +168,11 @@ func (m *model) startNext() tea.Cmd {
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
+	case historyLoaded:
+		for path, r := range m.history {
+			v[path] = r
+		}
+		m.history = v
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 		m.input.SetWidth(max(1, v.Width-5))
@@ -228,6 +235,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "Download failed: " + v.err.Error()
 		} else {
 			m.status = "Saved " + v.path
+			if v.historyErr == nil && v.record.LocalPath != "" {
+				if m.history == nil {
+					m.history = make(map[string]downloadRecord)
+				}
+				m.history[v.record.ArchivePath] = v.record
+			}
 			if v.reused {
 				m.status = "Already downloaded: " + v.path
 			} else if v.historyErr != nil {

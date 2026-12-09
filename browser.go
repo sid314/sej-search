@@ -113,7 +113,11 @@ func (m model) browserRows(accent, muted lipgloss.Style) []string {
 		if i == m.selected {
 			marker = "› "
 		}
-		text := marker + fileIcon(f.Name) + "  " + clean(f.Name)
+		icon := fileIcon(f.Name)
+		if _, tracked := m.history[f.Path]; tracked {
+			icon += "↓"
+		}
+		text := marker + icon + "  " + clean(f.Name)
 		if listWidth >= 56 {
 			meta := clean(strings.Join(f.Course.Codes, "/"))
 			if !m.splitView() && f.Section != "" {
