@@ -115,7 +115,7 @@ func (m model) browserRows(accent, muted lipgloss.Style) []string {
 		}
 		icon := fileIcon(f.Name)
 		if _, tracked := m.history[f.Path]; tracked {
-			icon += "↓"
+			icon += " ↓"
 		}
 		text := marker + icon + "  " + clean(f.Name)
 		if listWidth >= 56 {
