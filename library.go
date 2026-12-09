@@ -37,9 +37,6 @@ func (m model) listView(title string, rows []string, help string, accent, muted 
 	if m.status != "" {
 		lines = append(lines, muted.Render(clean(m.status)))
 	}
-	if m.mode == locateMode {
-		lines = append(lines, m.input.View())
-	}
 	n := max(1, m.height-len(lines)-1)
 	start := min(m.panelRow, max(0, len(rows)-1)) / n * n
 	for i := start; i < min(start+n, len(rows)); i++ {
@@ -62,56 +59,18 @@ func (m model) downloadsView(accent, muted lipgloss.Style) string {
 	for _, key := range slices.Sorted(maps.Keys(m.history)) {
 		rows = append(rows, filepath.Base(key)+"   "+m.history[key].LocalPath)
 	}
-	help := "j/k move · Enter open · f folder · l locate · Esc back"
+	help := "j/k move · o open · d remove missing · Esc back"
 	if len(rows) == 0 {
 		rows = []string{"No tracked downloads yet."}
 		help = "Esc back"
 	}
-	if m.mode == locateMode {
-		help = "Enter verify path · Esc cancel"
-	}
 	return m.listView("  Downloads", rows, help, accent, muted)
 }
 
-type located struct{ old, updated downloadRecord }
 type libraryNotice string
 
-func (m *model) downloadsKey(v tea.KeyPressMsg, key string) tea.Cmd {
+func (m *model) downloadsKey(key string) tea.Cmd {
 	keys := slices.Sorted(maps.Keys(m.history))
-	if m.mode == locateMode {
-		if key != "enter" && key != "esc" {
-			return m.edit(v)
-		}
-		m.mode = downloadsMode
-		m.input.Blur()
-		if key == "esc" {
-			return nil
-		}
-		record := m.history[m.locating]
-		path := strings.TrimSpace(m.input.Value())
-		if strings.HasPrefix(path, "~/") {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				m.status = err.Error()
-				return nil
-			}
-			path = filepath.Join(home, path[2:])
-		}
-		abs, err := filepath.Abs(path)
-		if err != nil {
-			m.status = err.Error()
-			return nil
-		}
-		ctx := m.ctx
-		return func() tea.Msg {
-			updated := record
-			updated.LocalPath = abs
-			if !updated.verified(ctx) {
-				return libraryNotice("File missing or contents do not match the saved copy")
-			}
-			return located{record, updated}
-		}
-	}
 	if key == "esc" {
 		m.mode = normal
 		return nil
@@ -125,41 +84,50 @@ func (m *model) downloadsKey(v tea.KeyPressMsg, key string) tea.Cmd {
 		ctx, cfg := m.ctx, m.cfg
 		return func() tea.Msg {
 			if !r.verified(ctx) {
-				return libraryNotice("File missing or changed; press l to locate the matching copy")
+				return libraryNotice("File missing or changed; download it again from the archive")
 			}
 			return openFile(r.LocalPath, cfg)()
 		}
-	case "f":
-		dir := filepath.Dir(r.LocalPath)
-		if _, err := os.Stat(dir); err != nil {
-			m.status = err.Error()
-			return nil
-		}
-		return openFile(dir, config{})
-	case "l":
-		m.mode, m.locating = locateMode, r.ArchivePath
-		m.input.Prompt = "New path: "
-		m.input.Placeholder = ""
-		m.input.SetValue(r.LocalPath)
-		m.input.CursorEnd()
-		return m.input.Focus()
+	case "d":
+		m.removeMissing()
 	}
 	return nil
 }
 
-func (m *model) applyLocation(v located) {
-	if m.history[v.old.ArchivePath] != v.old {
-		m.status = "Download record changed; try again"
-		return
+func (m *model) removeMissing() {
+	removed, skipped := 0, 0
+	for key, record := range m.history {
+		if m.progress != nil && key == m.activePath {
+			continue
+		}
+		_, err := os.Lstat(record.LocalPath)
+		if err == nil {
+			continue
+		}
+		if !os.IsNotExist(err) {
+			skipped++
+			continue
+		}
+		path := filepath.Join(m.historyDir(), recordName(key))
+		data, err := os.ReadFile(path)
+		if err == nil {
+			var current downloadRecord
+			if json.Unmarshal(data, &current) != nil || current != record {
+				skipped++
+				continue
+			}
+			err = os.Remove(path)
+		}
+		if err != nil && !os.IsNotExist(err) {
+			skipped++
+			continue
+		}
+		delete(m.history, key)
+		removed++
 	}
-	data, err := json.Marshal(v.updated)
-	if err == nil {
-		err = writeAtomic(filepath.Join(m.historyDir(), recordName(v.old.ArchivePath)), data)
+	m.panelRow = max(0, min(m.panelRow, len(m.history)-1))
+	m.status = fmt.Sprintf("Removed %d missing download entries", removed)
+	if skipped > 0 {
+		m.status += fmt.Sprintf(" · %d could not be checked", skipped)
 	}
-	if err != nil {
-		m.status = fmt.Sprintf("Could not update history: %v", err)
-		return
-	}
-	m.history[v.old.ArchivePath] = v.updated
-	m.status = "Updated local path"
 }

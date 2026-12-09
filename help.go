@@ -25,7 +25,7 @@ var shortcuts = []string{
 	"Tab / Shift+Tab  Complete the last filter or value",
 	"",
 	"Commands",
-	":downloads       Local copies: Enter open, f folder, l locate",
+	":downloads       o opens the file; d clears all missing entries",
 	":queue           d cancel/remove; r retry failed download",
 	":bookmark [name] Save applied query or selected course",
 	":bookmarks       Enter applies a bookmark; d removes it",

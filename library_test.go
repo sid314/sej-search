@@ -1,32 +1,36 @@
 package main
 
 import (
-	"context"
-	"crypto/sha256"
-	"fmt"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 )
 
-func TestLocateOfflineDownload(t *testing.T) {
+func TestRemoveMissingDownloads(t *testing.T) {
 	dir := t.TempDir()
-	r := downloadRecord{"archive/notes.pdf", filepath.Join(dir, "missing.pdf"), fmt.Sprintf("%x", sha256.Sum256([]byte("notes")))}
-	m := model{ctx: context.Background(), configPath: filepath.Join(dir, "config.json"), input: textinput.New(), history: map[string]downloadRecord{r.ArchivePath: r}}
-	m.command("downloads")
-	m.key(tea.KeyPressMsg{Code: 'l', Text: "l"})
-	path := filepath.Join(dir, "moved.pdf")
-	if err := os.WriteFile(path, []byte("notes"), 0600); err != nil {
+	m := model{configPath: filepath.Join(dir, "config.json")}
+	for _, name := range []string{"missing.pdf", "modified.pdf"} {
+		r := downloadRecord{ArchivePath: name, LocalPath: filepath.Join(dir, name)}
+		data, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writeAtomic(filepath.Join(m.historyDir(), recordName(name)), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "modified.pdf"), []byte("edited"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	m.input.SetValue(path)
-	result := m.key(tea.KeyPressMsg{Code: tea.KeyEnter})()
-	next, _ := m.Update(result)
-	records := next.(model).loadHistory().(historyLoaded)
-	if records[r.ArchivePath].LocalPath != path {
-		t.Fatalf("missing relinked record: %v", records)
+	m.history = m.loadHistory().(historyLoaded)
+	m.command("downloads")
+	m.panelRow = 1
+	m.key(tea.KeyPressMsg{Code: 'd', Text: "d"})
+	records := m.loadHistory().(historyLoaded)
+	if len(records) != 1 || records["modified.pdf"].LocalPath == "" || len(m.history) != 1 || m.panelRow != 0 {
+		t.Fatalf("unexpected remaining records: %v", records)
 	}
 }

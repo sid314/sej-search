@@ -42,7 +42,6 @@ const (
 	settingsMode
 	settingEdit
 	downloadsMode
-	locateMode
 	queueMode
 	bookmarksMode
 )
@@ -68,7 +67,6 @@ type model struct {
 	panelRow                int
 	helpVisible             bool
 	helpOffset              int
-	locating                string
 	completions             []string
 	openAfter               map[string]bool
 	history                 map[string]downloadRecord
@@ -181,8 +179,6 @@ func (m *model) startNext() tea.Cmd {
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
-	case located:
-		m.applyLocation(v)
 	case libraryNotice:
 		m.status = string(v)
 	case historyLoaded:
@@ -288,7 +284,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd := m.key(v)
 		return m, cmd
 	}
-	if m.mode == searchMode || m.mode == commandMode || m.mode == settingEdit || m.mode == locateMode {
+	if m.mode == searchMode || m.mode == commandMode || m.mode == settingEdit {
 		cmd := m.edit(msg)
 		return m, cmd
 	}
@@ -332,13 +328,13 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 		m.helpKey(key)
 		return nil
 	}
-	typing := m.mode == searchMode || m.mode == commandMode || m.mode == settingEdit || m.mode == locateMode
+	typing := m.mode == searchMode || m.mode == commandMode || m.mode == settingEdit
 	if key == "f1" || key == "?" && !typing {
 		m.showHelp()
 		return nil
 	}
-	if m.mode == downloadsMode || m.mode == locateMode {
-		return m.downloadsKey(v, key)
+	if m.mode == downloadsMode {
+		return m.downloadsKey(key)
 	}
 	if m.mode == queueMode {
 		return m.queueKey(key)
@@ -487,7 +483,7 @@ func (m model) View() tea.View {
 		view.SetContent(m.queueView(accent, muted))
 		return view
 	}
-	if m.mode == downloadsMode || m.mode == locateMode {
+	if m.mode == downloadsMode {
 		view.SetContent(m.downloadsView(accent, muted))
 		return view
 	}
