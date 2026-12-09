@@ -44,6 +44,7 @@ const (
 	downloadsMode
 	locateMode
 	queueMode
+	bookmarksMode
 )
 
 func pulse(p *counter) tea.Cmd {
@@ -331,6 +332,10 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 	if m.mode == queueMode {
 		return m.queueKey(key)
 	}
+	if m.mode == bookmarksMode {
+		m.bookmarksKey(key)
+		return nil
+	}
 	if m.mode == settingsMode || m.mode == settingEdit {
 		return m.settingsKey(v, key)
 	}
@@ -459,6 +464,10 @@ func (m model) View() tea.View {
 	accent := lipgloss.NewStyle().Foreground(lipgloss.Color(p.accent)).Bold(true)
 	muted := lipgloss.NewStyle().Foreground(lipgloss.Color(p.muted))
 	clip := func(s string) string { return ansi.Truncate(clean(s), max(1, m.width), "…") }
+	if m.mode == bookmarksMode {
+		view.SetContent(m.bookmarksView(accent, muted))
+		return view
+	}
 	if m.mode == queueMode {
 		view.SetContent(m.queueView(accent, muted))
 		return view

@@ -19,6 +19,7 @@ import (
 )
 
 type config struct {
+	Bookmarks       map[string]string `json:"bookmarks,omitempty"`
 	DownloadDir     string            `json:"download_directory"`
 	Colorscheme     string            `json:"colorscheme"`
 	Programs        map[string]string `json:"programs"`
@@ -138,6 +139,10 @@ func (m *model) command(value string) tea.Cmd {
 		return nil
 	}
 	switch {
+	case args[0] == "bookmark":
+		m.bookmark(strings.Join(args[1:], " "))
+	case len(args) == 1 && args[0] == "bookmarks":
+		m.mode, m.panelRow, m.status = bookmarksMode, 0, ""
 	case len(args) == 1 && (args[0] == "q" || args[0] == "quit"):
 		return m.quit()
 	case len(args) == 1 && args[0] == "settings":
@@ -168,7 +173,7 @@ func commandMatches(value string) []string {
 	if hasArg && command != "colorscheme" {
 		return nil
 	}
-	options := []string{"settings", "colorscheme", "update", "downloads", "queue", "q", "quit"}
+	options := []string{"settings", "colorscheme", "update", "downloads", "queue", "bookmark", "bookmarks", "q", "quit"}
 	prefix, lead := command, ""
 	if hasArg {
 		options = slices.Sorted(maps.Keys(palettes))
