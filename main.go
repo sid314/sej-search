@@ -168,9 +168,9 @@ func (m *model) startNext() tea.Cmd {
 		p.expected.Store(-1)
 	}
 	m.progress, m.cancel, m.downloading, m.activePath = p, cancel, f.Name, f.Path
-	dir := m.dir
+	dir, courseFilenames := m.dir, m.cfg.CourseFilenames
 	return tea.Batch(pulse(p), func() tea.Msg {
-		path, err := download(ctx, f, dir, p)
+		path, err := download(ctx, f, dir, p, courseFilenames)
 		return saved{path, err}
 	})
 }

@@ -18,10 +18,11 @@ import (
 )
 
 type config struct {
-	DownloadDir   string            `json:"download_directory"`
-	Colorscheme   string            `json:"colorscheme"`
-	Programs      map[string]string `json:"programs"`
-	CacheInterval string            `json:"index_refresh_interval"`
+	DownloadDir     string            `json:"download_directory"`
+	Colorscheme     string            `json:"colorscheme"`
+	Programs        map[string]string `json:"programs"`
+	CacheInterval   string            `json:"index_refresh_interval"`
+	CourseFilenames bool              `json:"course_filenames"`
 }
 
 type palette struct{ text, accent, muted string }
@@ -37,7 +38,7 @@ var palettes = map[string]palette{
 }
 
 func loadConfig(path, home string) (config, error) {
-	cfg := config{DownloadDir: filepath.Join(home, "Downloads"), Colorscheme: "mocha", Programs: map[string]string{}, CacheInterval: "24h"}
+	cfg := config{DownloadDir: filepath.Join(home, "Downloads"), Colorscheme: "mocha", Programs: map[string]string{}, CacheInterval: "24h", CourseFilenames: true}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return cfg, cfg.save(path)
@@ -216,6 +217,7 @@ func (m *model) setScheme(name string) bool {
 
 func (m model) settingsView(accent lipgloss.Style, clip func(string) string) string {
 	rows := []string{"  Download directory   " + m.cfg.DownloadDir, "  Theme                " + m.cfg.Colorscheme, "Index refresh interval   " + m.cfg.CacheInterval}
+	rows = append(rows, fmt.Sprintf("Course code/title in filenames   %t", m.cfg.CourseFilenames))
 	for _, ext := range slices.Sorted(maps.Keys(m.cfg.Programs)) {
 		rows = append(rows, ext+"   "+m.cfg.Programs[ext])
 	}
@@ -239,7 +241,7 @@ func (m model) settingsView(accent lipgloss.Style, clip func(string) string) str
 	return strings.Join(lines, "\n")
 }
 
-const firstOpenerRow = 3
+const firstOpenerRow = 4
 
 func (m *model) settingsKey(v tea.KeyPressMsg, key string) tea.Cmd {
 	extensions := slices.Sorted(maps.Keys(m.cfg.Programs))
@@ -281,6 +283,12 @@ func (m *model) settingsKey(v tea.KeyPressMsg, key string) tea.Cmd {
 			m.applyConfig(cfg)
 		}
 	case "enter":
+		if m.settingRow == 3 {
+			cfg := m.cfg
+			cfg.CourseFilenames = !cfg.CourseFilenames
+			m.applyConfig(cfg)
+			return nil
+		}
 		m.mode = settingEdit
 		m.input.Prompt = "> "
 		value := ""

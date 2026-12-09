@@ -114,9 +114,11 @@ func TestSettingsRoundTrip(t *testing.T) {
 	edit(0, dir)
 	edit(firstOpenerRow, "PDF = my viewer")
 	edit(2, "6h")
+	m.settingRow = 3
+	m.key(enter)
 	m.command("colorscheme latte")
 	actual, err := loadConfig(path, home)
-	if err != nil || actual.DownloadDir != dir || actual.Colorscheme != "latte" || actual.Programs[".pdf"] != "my viewer" || m.dir != dir || actual.CacheInterval != "6h" {
+	if err != nil || actual.DownloadDir != dir || actual.Colorscheme != "latte" || actual.Programs[".pdf"] != "my viewer" || m.dir != dir || actual.CacheInterval != "6h" || actual.CourseFilenames {
 		t.Fatalf("reloaded config: %+v, %v", actual, err)
 	}
 }
@@ -153,6 +155,28 @@ func TestIndexCache(t *testing.T) {
 	check(false, true, "two")
 	if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), `"two"`) {
 		t.Fatalf("failed refresh damaged cache: %q, %v", data, err)
+	}
+}
+
+func TestCourseFilenames(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, []byte(`{"colorscheme":"latte"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(path, dir)
+	if err != nil || !cfg.CourseFilenames || cfg.CacheInterval != "24h" {
+		t.Fatalf("legacy config defaults: %+v, %v", cfg, err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "notes") }))
+	defer srv.Close()
+	f := file{Name: "notes.pdf", URL: srv.URL}
+	f.Course.Codes, f.Course.Title = []string{"CS101"}, "Data/Structures"
+	for i, want := range []string{"CS101-Data-Structures-notes.pdf", "CS101-Data-Structures-notes-1.pdf", "notes.pdf"} {
+		got, err := download(context.Background(), f, dir, new(counter), i < 2)
+		if err != nil || got != filepath.Join(dir, want) {
+			t.Fatalf("download: %s, %v", got, err)
+		}
 	}
 }
 

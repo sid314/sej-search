@@ -152,10 +152,37 @@ type counter struct {
 
 func (c *counter) Write(p []byte) (int, error) { c.Add(int64(len(p))); return len(p), nil }
 
-func download(ctx context.Context, f file, dir string, progress *counter) (string, error) {
+func download(ctx context.Context, f file, dir string, progress *counter, courseFilenames bool) (string, error) {
 	name := filepath.Base(f.Name)
 	if !filepath.IsLocal(name) || name == "." || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return "", fmt.Errorf("invalid filename")
+	}
+	if courseFilenames {
+		parts := append([]string{}, f.Course.Codes...)
+		parts = append(parts, f.Course.Title)
+		var prefix []string
+		for _, part := range parts {
+			part = strings.Map(func(r rune) rune {
+				if unicode.IsControl(r) || strings.ContainsRune(`<>:"/\|?*`, r) {
+					return ' '
+				}
+				return r
+			}, part)
+			if part = strings.Join(strings.Fields(part), "-"); part != "" {
+				prefix = append(prefix, part)
+			}
+		}
+		// Leave room for the original filename and collision suffix.
+		label := strings.Join(prefix, "-")
+		for i := range label {
+			if i >= 240-len(name) {
+				label = label[:i]
+				break
+			}
+		}
+		if label = strings.TrimRight(label, "-"); label != "" {
+			name = label + "-" + name
+		}
 	}
 	resp, err := get(ctx, f.URL)
 	if err != nil {
@@ -189,7 +216,7 @@ func download(ctx context.Context, f file, dir string, progress *counter) (strin
 	for i := 0; ; i++ {
 		dest := filepath.Join(dir, name)
 		if i > 0 {
-			dest = filepath.Join(dir, strings.TrimSuffix(name, ext)+" ("+strconv.Itoa(i)+")"+ext)
+			dest = filepath.Join(dir, strings.TrimSuffix(name, ext)+"-"+strconv.Itoa(i)+ext)
 		}
 		// Publish only complete files, without replacing an existing download.
 		err = os.Link(tmp.Name(), dest)
