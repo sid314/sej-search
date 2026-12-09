@@ -3,33 +3,48 @@ package main
 import (
 	"maps"
 	"slices"
+	"strings"
 
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
 
-func (m *model) bookmark(name string) {
-	query := m.query
-	if query == "" && len(m.results) > 0 {
-		codes := m.files[m.results[m.selected]].Course.Codes
-		if len(codes) > 0 {
-			query = "course:" + codes[0]
-		}
+func (m model) bookmarkQuery() string {
+	if m.mode == searchMode {
+		return m.input.Value()
 	}
-	if query == "" {
-		m.status = "Apply a search or select a file with a course code first"
-		return
+	return m.query
+}
+
+func (m *model) promptBookmark() tea.Cmd {
+	if strings.TrimSpace(m.bookmarkQuery()) == "" {
+		m.status = "Enter a search to bookmark first"
+		return nil
 	}
+	name := textinput.New()
+	name.SetVirtualCursor(true)
+	name.Prompt = "Bookmark name: "
+	name.SetWidth(max(1, m.width-18))
+	m.bookmarkName = &name
+	return name.Focus()
+}
+
+func (m *model) saveBookmark() {
+	name := strings.TrimSpace(m.bookmarkName.Value())
 	if name == "" {
-		name = query
+		m.status = "Enter a bookmark name"
+		return
 	}
 	cfg := m.cfg
 	cfg.Bookmarks = maps.Clone(cfg.Bookmarks)
 	if cfg.Bookmarks == nil {
 		cfg.Bookmarks = make(map[string]string)
 	}
-	cfg.Bookmarks[name] = query
+	cfg.Bookmarks[name] = m.bookmarkQuery()
 	if m.applyConfig(cfg) {
 		m.status = "Saved bookmark: " + name
+		m.bookmarkName = nil
 	}
 }
 
@@ -43,7 +58,7 @@ func (m model) bookmarksView(accent, muted lipgloss.Style) string {
 		rows = append(rows, text)
 	}
 	if len(rows) == 0 {
-		rows = []string{"No bookmarks. Use :bookmark [name] to save a query or course."}
+		rows = []string{"No bookmarks. Press Ctrl+S on a search to save it."}
 	}
 	return m.listView("  Bookmarks", rows, "Enter apply · d remove · j/k move · Esc back", accent, muted)
 }

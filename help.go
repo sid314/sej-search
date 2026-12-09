@@ -27,7 +27,7 @@ var shortcuts = []string{
 	"Commands",
 	":downloads       o opens the file; d clears all missing entries",
 	":queue           d cancel/remove; r retry failed download",
-	":bookmark [name] Save applied query or selected course",
+	"Ctrl+S           Name and save the exact search string",
 	":bookmarks       Enter applies a bookmark; d removes it",
 	":settings        Edit directory, naming, refresh and openers",
 	":colorscheme     Follow with a theme name; Tab completes",

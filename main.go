@@ -53,6 +53,7 @@ func pulse(p *counter) tea.Cmd {
 type model struct {
 	ctx                     context.Context
 	input                   textinput.Model
+	bookmarkName            *textinput.Model
 	mode                    mode
 	query                   string
 	anchor, beforeSearch    int
@@ -189,6 +190,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 		m.input.SetWidth(max(1, v.Width-5))
+		if m.bookmarkName != nil {
+			m.bookmarkName.SetWidth(max(1, v.Width-18))
+		}
 	case indexDue:
 		if m.nextIndex.Equal(time.Time(v)) && !m.loadingIndex {
 			m.loadingIndex = true
@@ -284,6 +288,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd := m.key(v)
 		return m, cmd
 	}
+	if m.bookmarkName != nil {
+		var cmd tea.Cmd
+		*m.bookmarkName, cmd = m.bookmarkName.Update(msg)
+		return m, cmd
+	}
 	if m.mode == searchMode || m.mode == commandMode || m.mode == settingEdit {
 		cmd := m.edit(msg)
 		return m, cmd
@@ -323,6 +332,23 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 	}
 	if key == "ctrl+c" {
 		return m.quit()
+	}
+	if m.bookmarkName != nil {
+		switch key {
+		case "esc":
+			m.bookmarkName = nil
+			m.status = ""
+		case "enter":
+			m.saveBookmark()
+		default:
+			var cmd tea.Cmd
+			*m.bookmarkName, cmd = m.bookmarkName.Update(v)
+			return cmd
+		}
+		return nil
+	}
+	if !m.helpVisible && (m.mode == searchMode || m.mode == normal) && key == "ctrl+s" {
+		return m.promptBookmark()
 	}
 	if m.helpVisible {
 		m.helpKey(key)
@@ -534,7 +560,7 @@ func (m model) View() tea.View {
 		first, last := m.selection()
 		badge, help = fmt.Sprintf("VISUAL · %d", last-first+1), []shortcut{{"Enter", "save selection"}, {"o", "open"}, {"Esc", "cancel"}}
 	case searchMode:
-		badge, help = "SEARCH", []shortcut{{"Enter", "browse matches"}, {"Tab", "complete filter"}, {"Esc", "cancel"}}
+		badge, help = "SEARCH", []shortcut{{"Enter", "browse matches"}, {"Ctrl+S", "bookmark"}, {"Tab", "complete filter"}, {"Esc", "cancel"}}
 	case commandMode:
 		badge, help = "COMMAND", []shortcut{{"Tab", "complete"}, {"Shift+Tab", "previous"}, {"Enter", "run"}, {"Esc", "close"}}
 		choices := m.completions
@@ -551,6 +577,10 @@ func (m model) View() tea.View {
 	}
 	if m.pendingG {
 		help = []shortcut{{"g", "jump to first result"}}
+	}
+	if m.bookmarkName != nil {
+		lines[1] = ansi.Truncate("  "+m.bookmarkName.View(), max(1, m.width), "…")
+		badge, help = "BOOKMARK", []shortcut{{"Enter", "save"}, {"Esc", "cancel"}}
 	}
 	view.SetContent(m.withFooter(lines, badge, help, accent, muted))
 	return view
