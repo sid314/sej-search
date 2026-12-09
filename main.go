@@ -423,7 +423,7 @@ func (m model) View() tea.View {
 	muted := lipgloss.NewStyle().Foreground(lipgloss.Color(p.muted))
 	clip := func(s string) string { return ansi.Truncate(clean(s), max(1, m.width), "…") }
 	if m.mode == settingsMode || m.mode == settingEdit {
-		view.SetContent(m.settingsView(accent, clip))
+		view.SetContent(m.settingsView(accent, muted, clip))
 		return view
 	}
 	count := fmt.Sprintf("%d files", len(m.files))

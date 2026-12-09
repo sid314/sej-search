@@ -15,6 +15,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type config struct {
@@ -215,29 +216,74 @@ func (m *model) setScheme(name string) bool {
 	return m.applyConfig(cfg)
 }
 
-func (m model) settingsView(accent lipgloss.Style, clip func(string) string) string {
-	rows := []string{"  Download directory   " + m.cfg.DownloadDir, "  Theme                " + m.cfg.Colorscheme, "Index refresh interval   " + m.cfg.CacheInterval}
-	rows = append(rows, fmt.Sprintf("Course code/title in filenames   %t", m.cfg.CourseFilenames))
-	for _, ext := range slices.Sorted(maps.Keys(m.cfg.Programs)) {
-		rows = append(rows, ext+"   "+m.cfg.Programs[ext])
+func (m model) settingsView(accent, muted lipgloss.Style, clip func(string) string) string {
+	naming := "off"
+	if m.cfg.CourseFilenames {
+		naming = "on"
 	}
-	rows = append(rows, "+ Add file opener")
-	lines := []string{accent.Render(clip("  SEJ SEARCH    Settings")), clip(m.configPath), ""}
-	count := max(1, m.height-7)
+	type row struct{ icon, label, value string }
+	rows := []row{
+		{"", "Download directory", m.cfg.DownloadDir},
+		{"", "Theme", m.cfg.Colorscheme},
+		{"", "Index refresh interval", m.cfg.CacheInterval},
+		{"", "Course code/title in filenames", naming},
+	}
+	for _, ext := range slices.Sorted(maps.Keys(m.cfg.Programs)) {
+		rows = append(rows, row{"", ext + " opener", m.cfg.Programs[ext]})
+	}
+	rows = append(rows, row{"+", "Add file opener", ""})
+	labelWidth := 0
+	for _, r := range rows {
+		labelWidth = max(labelWidth, ansi.StringWidth(clean(r.label)))
+	}
+	labelWidth = min(labelWidth, max(1, (m.width-7)/2))
+	var lines []string
+	if m.height >= 6 {
+		lines = append(lines, accent.Render(clip("  Settings")), "")
+	}
+	action := "edit"
+	if m.settingRow == 3 {
+		action = "toggle"
+	} else if m.settingRow == len(rows)-1 {
+		action = "add"
+	}
+	help := "Enter " + action + "   Esc back   j/k move"
+	if m.settingRow >= firstOpenerRow && m.settingRow < len(rows)-1 {
+		help += "   d remove"
+	}
+	var notices []string
+	if m.mode == settingEdit {
+		help = "Enter save   Esc cancel"
+		notices = append(notices, m.input.View())
+	}
+	if m.status != "" {
+		notices = append(notices, muted.Render(clip(m.status)))
+	}
+	count := max(1, m.height-len(lines)-len(notices)-1)
 	start := m.settingRow / count * count
 	for i := start; i < min(start+count, len(rows)); i++ {
+		r := rows[i]
+		if m.mode == settingEdit && i == m.settingRow {
+			r.value = ""
+		}
+		label := ansi.Truncate(clean(r.label), labelWidth, "…")
+		text := r.icon + strings.Repeat(" ", 3-ansi.StringWidth(r.icon)) + label
+		if r.value != "" {
+			text += strings.Repeat(" ", labelWidth-ansi.StringWidth(label)+2) + r.value
+		}
 		if i == m.settingRow {
-			lines = append(lines, accent.Render(clip("› "+rows[i])))
+			lines = append(lines, accent.Render(clip("› "+text)))
 		} else {
-			lines = append(lines, clip("  "+rows[i]))
+			lines = append(lines, clip("  "+text))
 		}
 	}
-	if m.mode == settingEdit {
-		lines = append(lines, m.input.View(), clip(" EDIT  Enter save · Esc cancel"))
-	} else {
-		lines = append(lines, clip(" SETTINGS  j/k move · Enter edit · d remove opener · Esc back"))
+	lines = append(lines, notices...)
+	if len(lines)+1 < m.height {
+		lines = append(lines, "")
 	}
-	lines = append(lines, clip(m.status))
+	if len(lines) < m.height {
+		lines = append(lines, muted.Render(clip("  "+help)))
+	}
 	return strings.Join(lines, "\n")
 }
 

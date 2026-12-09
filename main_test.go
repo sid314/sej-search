@@ -125,6 +125,26 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSettingsLayout(t *testing.T) {
+	m := model{height: 14, mode: settingsMode, cfg: config{DownloadDir: "/tmp/notes", Colorscheme: "everforest", CacheInterval: "24h", Programs: map[string]string{".pdf": "sioyek"}}}
+	for _, width := range []int{48, 80} {
+		m.width = width
+		lines := strings.Split(ansi.Strip(m.View().Content), "\n")
+		if len(lines) >= m.height || !strings.Contains(lines[len(lines)-1], "Esc back") || strings.Count(strings.Join(lines, "\n"), "everforest") != 1 {
+			t.Fatalf("redundant settings layout at width %d: %q", width, lines)
+		}
+		column := -1
+		for i, value := range []string{"/tmp/notes", "everforest", "24h", "off", "sioyek"} {
+			before, _, found := strings.Cut(lines[2+i], value)
+			at := ansi.StringWidth(before)
+			if !found || (column >= 0 && at != column) {
+				t.Fatalf("misaligned %q at width %d: %q", value, width, lines[2+i])
+			}
+			column = at
+		}
+	}
+}
+
 func TestBrowserFitsTerminal(t *testing.T) {
 	f := file{Name: "週報.pdf", Path: strings.Repeat("lectures/", 20) + "週報.pdf"}
 	f.Course.Title = strings.Repeat("Algorithms ", 12)
