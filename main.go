@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -42,6 +43,7 @@ const (
 	settingEdit
 	downloadsMode
 	locateMode
+	queueMode
 )
 
 func pulse(p *counter) tea.Cmd {
@@ -73,6 +75,8 @@ type model struct {
 	loadErr                 error
 	status, downloading     string
 	activePath              string
+	activeFile              file
+	failed                  []failedDownload
 	queue                   []file
 	progress                *counter
 	completedBytes          int64
@@ -141,6 +145,7 @@ func (m *model) enqueue(open bool) tea.Cmd {
 			m.openAfter[f.Path] = true
 		}
 		if !seen[f.Path] {
+			m.failed = slices.DeleteFunc(m.failed, func(d failedDownload) bool { return d.file.Path == f.Path })
 			m.queue = append(m.queue, f)
 			seen[f.Path] = true
 		}
@@ -163,6 +168,7 @@ func (m *model) startNext() tea.Cmd {
 		p.expected.Store(-1)
 	}
 	m.progress, m.cancel, m.downloading, m.activePath = p, cancel, f.Name, f.Path
+	m.activeFile = f
 	dir, courseFilenames := m.dir, m.cfg.CourseFilenames
 	historyDir := m.historyDir()
 	return tea.Batch(pulse(p), func() tea.Msg {
@@ -241,6 +247,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var open tea.Cmd
 		if v.err != nil {
 			m.status = "Download failed: " + v.err.Error()
+			m.failed = append(m.failed, failedDownload{m.activeFile, m.openAfter[m.activePath], v.err})
 		} else {
 			m.status = "Saved " + v.path
 			if v.historyErr == nil && v.record.LocalPath != "" {
@@ -259,6 +266,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		delete(m.openAfter, m.activePath)
+		if m.mode == queueMode && m.panelRow > 0 {
+			m.panelRow--
+		}
 		if len(m.queue) > 0 {
 			cmd := m.startNext()
 			return m, tea.Batch(open, cmd)
@@ -317,6 +327,9 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.mode == downloadsMode || m.mode == locateMode {
 		return m.downloadsKey(v, key)
+	}
+	if m.mode == queueMode {
+		return m.queueKey(key)
 	}
 	if m.mode == settingsMode || m.mode == settingEdit {
 		return m.settingsKey(v, key)
@@ -446,6 +459,10 @@ func (m model) View() tea.View {
 	accent := lipgloss.NewStyle().Foreground(lipgloss.Color(p.accent)).Bold(true)
 	muted := lipgloss.NewStyle().Foreground(lipgloss.Color(p.muted))
 	clip := func(s string) string { return ansi.Truncate(clean(s), max(1, m.width), "…") }
+	if m.mode == queueMode {
+		view.SetContent(m.queueView(accent, muted))
+		return view
+	}
 	if m.mode == downloadsMode || m.mode == locateMode {
 		view.SetContent(m.downloadsView(accent, muted))
 		return view

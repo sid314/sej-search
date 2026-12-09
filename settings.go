@@ -144,6 +144,8 @@ func (m *model) command(value string) tea.Cmd {
 		m.mode, m.settingRow, m.status = settingsMode, 0, ""
 	case len(args) == 1 && args[0] == "downloads":
 		m.mode, m.panelRow, m.status = downloadsMode, 0, ""
+	case len(args) == 1 && args[0] == "queue":
+		m.mode, m.panelRow, m.status = queueMode, 0, ""
 	case len(args) == 1 && args[0] == "update":
 		return m.refreshIndex()
 	case args[0] == "colorscheme":
@@ -166,7 +168,7 @@ func commandMatches(value string) []string {
 	if hasArg && command != "colorscheme" {
 		return nil
 	}
-	options := []string{"settings", "colorscheme", "update", "downloads", "q", "quit"}
+	options := []string{"settings", "colorscheme", "update", "downloads", "queue", "q", "quit"}
 	prefix, lead := command, ""
 	if hasArg {
 		options = slices.Sorted(maps.Keys(palettes))
