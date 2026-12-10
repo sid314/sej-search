@@ -1,10 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type failedDownload struct {
@@ -13,13 +15,40 @@ type failedDownload struct {
 	err  error
 }
 
+func (m model) activeTransfer() string {
+	received, expected := m.progress.Load(), m.progress.expected.Load()
+	if expected <= 0 || received > expected {
+		return fmt.Sprintf("[······] %s read  %s", size(received), m.downloading)
+	}
+	fraction := float64(received) / float64(expected)
+	return fmt.Sprintf("%s %3d%%  %s", progressBar(fraction, 6), int(100*fraction), m.downloading)
+}
+
+func waitingTransfer(f file) string { return progressBar(0, 6) + " wait  " + f.Name }
+
+func (m model) transferPanel(width, limit int, accent, muted lipgloss.Style) []string {
+	clip := func(s string) string { return ansi.Truncate(clean(s), width, "…") }
+	lines := []string{muted.Render("DOWNLOADS"), accent.Render(clip(m.queueMeter(5))), clip(m.activeTransfer())}
+	show := min(len(m.queue), limit-len(lines))
+	if show < len(m.queue) {
+		show--
+	} // leave a line for the overflow count
+	for _, f := range m.queue[:show] {
+		lines = append(lines, muted.Render(clip(waitingTransfer(f))))
+	}
+	if more := len(m.queue) - show; more > 0 {
+		lines = append(lines, muted.Render(clip(fmt.Sprintf("+%d more · :queue", more))))
+	}
+	return lines
+}
+
 func (m model) queueView(accent, muted lipgloss.Style) string {
 	var rows []string
 	if m.progress != nil {
-		rows = append(rows, "Active   "+m.downloading+"   "+size(m.progress.Load()))
+		rows = append(rows, m.activeTransfer())
 	}
 	for _, f := range m.queue {
-		rows = append(rows, "Waiting  "+f.Name)
+		rows = append(rows, waitingTransfer(f))
 	}
 	for _, failure := range m.failed {
 		rows = append(rows, "Failed   "+failure.file.Name+"   "+failure.err.Error())

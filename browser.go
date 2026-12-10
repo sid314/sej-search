@@ -11,6 +11,10 @@ import (
 
 func (m model) splitView() bool { return m.width >= 100 && m.height >= 18 }
 
+func (m model) sidebarTransfers() bool {
+	return m.progress != nil && m.splitView() && len(m.results) > 0
+}
+
 func fileIcon(name string) string {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".pdf":
@@ -143,9 +147,16 @@ func (m model) browserRows(accent, muted lipgloss.Style) []string {
 	panel := []string{muted.Render(ansi.Truncate("FILE DETAILS", panelWidth, "…"))}
 	if m.splitView() {
 		panelWidth = m.width - listWidth - 3
-		panel = append(panel, accent.Render(ansi.Truncate(fileIcon(f.Name)+"  "+clean(f.Name), panelWidth, "…")), "")
+		panel = append(panel, accent.Render(ansi.Truncate(fileIcon(f.Name)+"  "+clean(f.Name), panelWidth, "…")))
+		if !m.sidebarTransfers() || count >= 14 {
+			panel = append(panel, "")
+		}
 	}
-	extraLines := max(0, count-len(panel)-6)
+	var transfers []string
+	if m.sidebarTransfers() {
+		transfers = m.transferPanel(panelWidth, max(4, min(count/2, count-len(panel)-6)), accent, muted)
+	}
+	extraLines := max(0, count-len(panel)-6-len(transfers))
 	add := func(label, value string) {
 		if value == "" {
 			return
@@ -179,6 +190,14 @@ func (m model) browserRows(accent, muted lipgloss.Style) []string {
 	}
 	if !m.splitView() {
 		return append(rows, panel...)
+	}
+	if len(transfers) > 0 {
+		// Pin downloads to the foot of the inspector even as metadata wraps.
+		panel = panel[:min(len(panel), count-len(transfers))]
+		for len(panel) < count-len(transfers) {
+			panel = append(panel, "")
+		}
+		panel = append(panel, transfers...)
 	}
 	for i, row := range rows {
 		rows[i] = row + strings.Repeat(" ", listWidth-ansi.StringWidth(row)) + muted.Render(" │ ")

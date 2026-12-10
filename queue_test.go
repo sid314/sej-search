@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestQueueRemoveAndRetry(t *testing.T) {
@@ -25,4 +28,28 @@ func TestQueueRemoveAndRetry(t *testing.T) {
 		t.Fatal("retry did not restore the job")
 	}
 	m.cancel()
+}
+
+func TestTransferPanelOverflow(t *testing.T) {
+	m := model{width: 120, height: 24, files: []file{{Name: "selected.pdf"}}, cfg: config{Colorscheme: "mocha"}, progress: new(counter), downloading: "active.pdf", queue: make([]file, 20)}
+	m.filter("")
+	m.progress.expected.Store(100)
+	m.progress.Store(40)
+	for i := range m.queue {
+		m.queue[i] = file{Name: "waiting.pdf", Size: 100}
+	}
+	content := ansi.Strip(m.View().Content)
+	if !strings.Contains(content, " │ DOWNLOADS") || !strings.Contains(content, "40%  active.pdf") || !strings.Contains(content, "wait  waiting.pdf") || !strings.Contains(content, "more · :queue") || strings.Count(content, "active.pdf") != 1 {
+		t.Fatal(content)
+	}
+	for _, line := range strings.Split(content, "\n") {
+		if ansi.StringWidth(line) > m.width {
+			t.Fatalf("overflow: %s", line)
+		}
+	}
+	m.width = 60
+	content = ansi.Strip(m.View().Content)
+	if strings.Contains(content, "DOWNLOADS") || !strings.Contains(content, "left of") {
+		t.Fatal(content)
+	}
 }

@@ -112,7 +112,7 @@ func (m model) rows() int {
 	if m.mode == commandMode {
 		reserved++ // completion hints
 	}
-	if m.progress != nil || m.status != "" {
+	if (m.progress != nil && !m.sidebarTransfers()) || m.status != "" {
 		reserved++
 	}
 	if m.height >= 12 && !m.splitView() {
@@ -463,7 +463,12 @@ func clean(s string) string {
 	}, s)
 }
 
-func (m model) queueProgress() string {
+func progressBar(fraction float64, width int) string {
+	filled := int(fraction * float64(width))
+	return "[" + strings.Repeat("━", filled) + strings.Repeat("·", width-filled) + "]"
+}
+
+func (m model) queueMeter(width int) string {
 	received := m.progress.Load()
 	expected := m.progress.expected.Load()
 	left := max(0, expected-received)
@@ -476,17 +481,19 @@ func (m model) queueProgress() string {
 		}
 	}
 	done := m.completedBytes + received
-	width := max(3, min(20, m.width/5))
 	var meter string
 	if unknown {
 		meter = fmt.Sprintf("[%s] %s+ left (size unknown)", strings.Repeat("·", width), size(left))
 	} else {
 		total := done + left
 		fraction := float64(done) / float64(max(1, total))
-		filled := int(fraction * float64(width))
-		meter = fmt.Sprintf("[%s%s] %d%% · ~%s left of %s", strings.Repeat("━", filled), strings.Repeat("·", width-filled), int(100*fraction), size(left), size(total))
+		meter = fmt.Sprintf("%s %d%% · ~%s left of %s", progressBar(fraction, width), int(100*fraction), size(left), size(total))
 	}
-	return fmt.Sprintf("%s · %d queued · %s", meter, len(m.queue), m.downloading)
+	return meter
+}
+
+func (m model) queueProgress() string {
+	return fmt.Sprintf("%s · %d queued · %s", m.queueMeter(max(3, min(20, m.width/5))), len(m.queue), m.downloading)
 }
 
 func (m model) View() tea.View {
@@ -541,12 +548,12 @@ func (m model) View() tea.View {
 	lines = append(lines, muted.Render(clip(label)))
 	lines = append(lines, m.browserRows(accent, muted)...)
 	status := m.status
-	if m.progress != nil {
+	if m.progress != nil && !m.sidebarTransfers() {
 		status = m.queueProgress()
 	}
 	if status != "" {
 		icon := ""
-		if m.progress != nil {
+		if m.progress != nil && !m.sidebarTransfers() {
 			icon = ""
 		}
 		lines = append(lines, accent.Render(clip(icon+"  "+status)))
