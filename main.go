@@ -55,6 +55,7 @@ type model struct {
 	input                   textinput.Model
 	bookmarkName            *textinput.Model
 	mode                    mode
+	commandFrom             mode
 	query                   string
 	anchor, beforeSearch    int
 	pendingG                bool
@@ -64,7 +65,6 @@ type model struct {
 	cachePath               string
 	loadingIndex            bool
 	indexChecked, nextIndex time.Time
-	settingRow              int
 	panelRow                int
 	helpVisible             bool
 	helpOffset              int
@@ -96,6 +96,13 @@ func (m model) fetch(force bool) tea.Cmd {
 }
 func (m model) Init() tea.Cmd { return tea.Batch(m.fetch(false), m.loadHistory, textinput.Blink) }
 
+func (m model) underlyingMode() mode {
+	if m.mode == commandMode {
+		return m.commandFrom
+	}
+	return m.mode
+}
+
 func (m *model) refreshIndex() tea.Cmd {
 	if m.loadingIndex {
 		return nil
@@ -113,9 +120,6 @@ func (m *model) scheduleIndex() tea.Cmd {
 }
 func (m model) rows() int {
 	reserved := 4 // masthead, prompt, result count, mode line
-	if m.mode == commandMode {
-		reserved++ // completion hints
-	}
 	if (m.progress != nil && !m.sidebarTransfers()) || m.status != "" {
 		reserved++
 	}
@@ -210,7 +214,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			var selected, anchor string
 			if len(m.results) > 0 {
 				selected = m.files[m.results[m.selected]].Path
-				if m.mode == visual {
+				if m.underlyingMode() == visual {
 					anchor = m.files[m.results[m.anchor]].Path
 				}
 			}
@@ -229,8 +233,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.anchor = i
 				}
 			}
-			if m.mode == visual && len(m.results) == 0 {
-				m.mode = normal
+			if m.underlyingMode() == visual && len(m.results) == 0 {
+				if m.mode == commandMode {
+					m.commandFrom = normal
+				} else {
+					m.mode = normal
+				}
 			}
 		}
 		m.loadErr = nil
@@ -275,7 +283,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		delete(m.openAfter, m.activePath)
-		if m.mode == queueMode && m.panelRow > 0 {
+		if m.underlyingMode() == queueMode && m.panelRow > 0 {
 			m.panelRow--
 		}
 		if len(m.queue) > 0 {
@@ -345,6 +353,35 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 	if key == "ctrl+c" {
 		return m.quit()
 	}
+	typing := m.bookmarkName != nil || m.mode == searchMode || m.mode == commandMode || m.mode == settingEdit
+	if m.helpVisible || !typing {
+		if key == "g" {
+			m.pendingG = !m.pendingG
+			if m.pendingG {
+				return nil
+			}
+			key = "home"
+		} else {
+			m.pendingG = false
+		}
+	}
+	if m.helpVisible {
+		m.helpKey(key)
+		return nil
+	}
+	if key == "f1" || key == "?" && !typing {
+		m.showHelp()
+		return nil
+	}
+	if key == ":" && !typing {
+		m.commandFrom = m.mode
+		m.mode = commandMode
+		m.input.Prompt = ": "
+		m.input.Placeholder = "command"
+		m.input.SetValue("")
+		m.completions = nil
+		return m.input.Focus()
+	}
 	if m.bookmarkName != nil {
 		switch key {
 		case "esc":
@@ -359,17 +396,8 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
-	if !m.helpVisible && (m.mode == searchMode || m.mode == normal) && key == "ctrl+s" {
+	if (m.mode == searchMode || m.mode == normal) && key == "ctrl+s" {
 		return m.promptBookmark()
-	}
-	if m.helpVisible {
-		m.helpKey(key)
-		return nil
-	}
-	typing := m.mode == searchMode || m.mode == commandMode || m.mode == settingEdit
-	if key == "f1" || key == "?" && !typing {
-		m.showHelp()
-		return nil
 	}
 	if m.mode == downloadsMode {
 		return m.downloadsKey(key)
@@ -404,24 +432,18 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 				m.filter(m.query)
 				m.selected = max(0, min(m.beforeSearch, len(m.results)-1))
 			}
-		} else if key == "enter" {
-			return m.command(value)
+		} else {
+			m.mode = m.commandFrom
+			if key == "enter" {
+				return m.command(value)
+			}
 		}
 		return nil
 	}
-	pending := m.pendingG
-	m.pendingG = false
+	if moveRow(key, &m.selected, len(m.results), m.rows()) {
+		return nil
+	}
 	switch key {
-	case "g":
-		m.pendingG = !pending
-		if pending {
-			m.selected = 0
-		}
-	case "G":
-		m.selected = max(0, len(m.results)-1)
-	case "j", "k", "up", "down", "pgup", "pgdown":
-		step := map[string]int{"j": 1, "k": -1, "up": -1, "down": 1, "pgup": -m.rows(), "pgdown": m.rows()}[key]
-		m.selected = max(0, min(len(m.results)-1, m.selected+step))
 	case "esc":
 		m.mode = normal
 	case "v":
@@ -430,18 +452,12 @@ func (m *model) key(v tea.KeyPressMsg) tea.Cmd {
 		} else if len(m.results) > 0 {
 			m.mode, m.anchor = visual, m.selected
 		}
-	case "/", ":":
-		m.input.Prompt = key
-		m.input.Placeholder = "command"
-		m.input.SetValue("")
-		m.mode = commandMode
-		if key == "/" {
-			m.input.Prompt = "  "
-			m.input.Placeholder = "search files or courses"
-			m.mode, m.beforeSearch = searchMode, m.selected
-			m.input.SetValue(m.query)
-			m.input.CursorEnd()
-		}
+	case "/":
+		m.input.Prompt = "  "
+		m.input.Placeholder = "search files or courses"
+		m.mode, m.beforeSearch = searchMode, m.selected
+		m.input.SetValue(m.query)
+		m.input.CursorEnd()
 		return m.input.Focus()
 	case "enter", "shift+enter", "o":
 		if len(m.results) > 0 {
@@ -513,6 +529,21 @@ func (m model) View() tea.View {
 		view.SetContent(m.helpView(accent, muted))
 		return view
 	}
+	if m.mode == commandMode {
+		lines := []string{m.header("  Commands", "", accent, muted), "", ansi.Truncate("  "+m.input.View(), max(1, m.width), "…")}
+		choices := m.completions
+		if len(choices) == 0 {
+			choices = commandMatches(m.input.Value())
+		}
+		page := max(1, m.height-len(lines)-1)
+		selected := slices.Index(choices, m.input.Value())
+		start := max(0, selected) / page * page
+		for i := start; i < min(start+page, len(choices)); i++ {
+			lines = append(lines, ansi.Truncate(selectionLine(choices[i], i == selected, accent), max(1, m.width), "…"))
+		}
+		view.SetContent(m.withFooter(lines, "", []shortcut{{"Enter", "run"}, {"Esc", "back"}, {"Tab", "complete"}, {"Shift+Tab", "previous"}, {"F1", "help"}}, accent, muted))
+		return view
+	}
 	if m.mode == bookmarksMode {
 		view.SetContent(m.bookmarksView(accent, muted))
 		return view
@@ -526,7 +557,7 @@ func (m model) View() tea.View {
 		return view
 	}
 	if m.mode == settingsMode || m.mode == settingEdit {
-		view.SetContent(m.settingsView(accent, muted, clip))
+		view.SetContent(m.settingsView(accent, muted))
 		return view
 	}
 	count := fmt.Sprintf("%d files", len(m.files))
@@ -543,7 +574,7 @@ func (m model) View() tea.View {
 	case len(m.results) == 0:
 		label = "No matches. Try a shorter name or course code."
 	}
-	if m.mode == searchMode || m.mode == commandMode {
+	if m.mode == searchMode {
 		lines = append(lines, ansi.Truncate("  "+m.input.View(), max(1, m.width), "…"))
 	} else if m.query == "" {
 		lines = append(lines, muted.Render(clip("    / to search")))
@@ -577,22 +608,6 @@ func (m model) View() tea.View {
 		badge, help = fmt.Sprintf("VISUAL · %d", last-first+1), []shortcut{{"Enter", "save selection"}, {"o", "open"}, {"Esc", "cancel"}}
 	case searchMode:
 		badge, help = "SEARCH", []shortcut{{"Enter", "browse matches"}, {"Ctrl+S", "bookmark"}, {"Tab", "complete filter"}, {"Esc", "cancel"}}
-	case commandMode:
-		badge, help = "COMMAND", []shortcut{{"Tab", "complete"}, {"Shift+Tab", "previous"}, {"Enter", "run"}, {"Esc", "close"}}
-		choices := m.completions
-		if len(choices) == 0 {
-			choices = commandMatches(m.input.Value())
-		}
-		if len(choices) > 0 {
-			names := make([]string, len(choices))
-			for i, s := range choices {
-				names[i] = strings.TrimPrefix(s, "colorscheme ")
-			}
-			lines = append(lines, muted.Render(clip("  "+strings.Join(names, "  "))))
-		}
-	}
-	if m.pendingG {
-		help = []shortcut{{"g", "jump to first result"}}
 	}
 	if m.bookmarkName != nil {
 		lines[1] = ansi.Truncate("  "+m.bookmarkName.View(), max(1, m.width), "…")
@@ -614,6 +629,9 @@ func (m model) header(title, detail string, accent, muted lipgloss.Style) string
 type shortcut struct{ key, action string }
 
 func (m model) withFooter(lines []string, badge string, help []shortcut, accent, muted lipgloss.Style) string {
+	if m.pendingG {
+		help = []shortcut{{"g", "jump to first"}}
+	}
 	footer := "  "
 	edges := lipgloss.NewStyle().Foreground(lipgloss.Color(palettes[m.cfg.Colorscheme].highlight))
 	for _, h := range help {
@@ -623,7 +641,9 @@ func (m model) withFooter(lines []string, badge string, help []shortcut, accent,
 		}
 		footer += item + "   "
 	}
-	footer += strings.Repeat(" ", max(0, m.width-ansi.StringWidth(footer)-ansi.StringWidth(badge)-2)) + muted.Render(badge)
+	if badge != "" {
+		footer += strings.Repeat(" ", max(0, m.width-ansi.StringWidth(footer)-ansi.StringWidth(badge)-2)) + muted.Render(badge)
+	}
 	maxLines := max(0, m.height-1)
 	if len(lines) > maxLines {
 		lines = lines[:maxLines]

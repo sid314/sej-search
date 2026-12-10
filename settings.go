@@ -146,7 +146,7 @@ func (m *model) command(value string) tea.Cmd {
 	case len(args) == 1 && (args[0] == "q" || args[0] == "quit"):
 		return m.quit()
 	case len(args) == 1 && args[0] == "settings":
-		m.mode, m.settingRow, m.status = settingsMode, 0, ""
+		m.mode, m.panelRow, m.status = settingsMode, 0, ""
 	case len(args) == 1 && args[0] == "downloads":
 		m.mode, m.panelRow, m.status = downloadsMode, 0, ""
 	case len(args) == 1 && args[0] == "queue":
@@ -235,7 +235,7 @@ func (m *model) setScheme(name string) bool {
 	return m.applyConfig(cfg)
 }
 
-func (m model) settingsView(accent, muted lipgloss.Style, clip func(string) string) string {
+func (m model) settingsView(accent, muted lipgloss.Style) string {
 	naming := "off"
 	if m.cfg.CourseFilenames {
 		naming = "on"
@@ -256,33 +256,19 @@ func (m model) settingsView(accent, muted lipgloss.Style, clip func(string) stri
 		labelWidth = max(labelWidth, ansi.StringWidth(clean(r.label)))
 	}
 	labelWidth = min(labelWidth, max(1, (m.width-7)/2))
-	var lines []string
-	if m.height >= 6 {
-		lines = append(lines, m.header("  Settings", "", accent, muted), "")
-	}
 	action := "edit"
-	if m.settingRow == 3 {
+	if m.panelRow == 3 {
 		action = "toggle"
-	} else if m.settingRow == len(rows)-1 {
+	} else if m.panelRow == len(rows)-1 {
 		action = "add"
 	}
-	help := "Enter " + action + "   Esc back   j/k move"
-	if m.settingRow >= firstOpenerRow && m.settingRow < len(rows)-1 {
-		help += "   d remove"
+	actions := []shortcut{{"Enter", action}}
+	if m.panelRow >= firstOpenerRow && m.panelRow < len(rows)-1 {
+		actions = append(actions, shortcut{"d", "remove"})
 	}
-	var notices []string
-	if m.mode == settingEdit {
-		help = "Enter save   Esc cancel"
-		notices = append(notices, m.input.View())
-	}
-	if m.status != "" {
-		notices = append(notices, muted.Render(clip(m.status)))
-	}
-	count := max(1, m.height-len(lines)-len(notices)-1)
-	start := m.settingRow / count * count
-	for i := start; i < min(start+count, len(rows)); i++ {
-		r := rows[i]
-		if m.mode == settingEdit && i == m.settingRow {
+	var items []string
+	for i, r := range rows {
+		if m.mode == settingEdit && i == m.panelRow {
 			r.value = ""
 		}
 		label := ansi.Truncate(clean(r.label), labelWidth, "…")
@@ -290,20 +276,9 @@ func (m model) settingsView(accent, muted lipgloss.Style, clip func(string) stri
 		if r.value != "" {
 			text += strings.Repeat(" ", labelWidth-ansi.StringWidth(label)+2) + r.value
 		}
-		if i == m.settingRow {
-			lines = append(lines, accent.Render(clip("› "+text)))
-		} else {
-			lines = append(lines, clip("  "+text))
-		}
+		items = append(items, clean(text))
 	}
-	lines = append(lines, notices...)
-	if len(lines)+1 < m.height {
-		lines = append(lines, "")
-	}
-	if len(lines) < m.height {
-		lines = append(lines, muted.Render(clip("  "+help)))
-	}
-	return strings.Join(lines, "\n")
+	return m.listView("  Settings", items, "", actions, accent, muted)
 }
 
 const firstOpenerRow = 4
@@ -311,8 +286,8 @@ const firstOpenerRow = 4
 func (m *model) settingsKey(v tea.KeyPressMsg, key string) tea.Cmd {
 	extensions := slices.Sorted(maps.Keys(m.cfg.Programs))
 	ext := ""
-	if m.settingRow >= firstOpenerRow && m.settingRow < len(extensions)+firstOpenerRow {
-		ext = extensions[m.settingRow-firstOpenerRow]
+	if m.panelRow >= firstOpenerRow && m.panelRow < len(extensions)+firstOpenerRow {
+		ext = extensions[m.panelRow-firstOpenerRow]
 	}
 	if m.mode == settingEdit {
 		oldInterval := m.cfg.CacheInterval
@@ -333,13 +308,12 @@ func (m *model) settingsKey(v tea.KeyPressMsg, key string) tea.Cmd {
 		}
 		return nil
 	}
+	if moveRow(key, &m.panelRow, len(extensions)+firstOpenerRow+1, m.listCapacity()) {
+		return nil
+	}
 	switch key {
 	case "esc":
 		m.mode = normal
-	case "j", "down":
-		m.settingRow = min(len(extensions)+firstOpenerRow, m.settingRow+1)
-	case "k", "up":
-		m.settingRow = max(0, m.settingRow-1)
 	case "d":
 		if ext != "" {
 			cfg := m.cfg
@@ -348,7 +322,7 @@ func (m *model) settingsKey(v tea.KeyPressMsg, key string) tea.Cmd {
 			m.applyConfig(cfg)
 		}
 	case "enter":
-		if m.settingRow == 3 {
+		if m.panelRow == 3 {
 			cfg := m.cfg
 			cfg.CourseFilenames = !cfg.CourseFilenames
 			m.applyConfig(cfg)
@@ -358,7 +332,7 @@ func (m *model) settingsKey(v tea.KeyPressMsg, key string) tea.Cmd {
 		m.input.Prompt = "> "
 		m.input.Placeholder = ""
 		value := ""
-		switch m.settingRow {
+		switch m.panelRow {
 		case 0:
 			value, m.status = m.cfg.DownloadDir, "Download directory (absolute path or ~/...)"
 		case 1:
@@ -381,7 +355,7 @@ func (m *model) settingsKey(v tea.KeyPressMsg, key string) tea.Cmd {
 func (m *model) saveField(oldExt string) bool {
 	value := strings.TrimSpace(m.input.Value())
 	cfg := m.cfg
-	switch m.settingRow {
+	switch m.panelRow {
 	case 0:
 		if value == "~" || strings.HasPrefix(value, "~/") {
 			home, err := os.UserHomeDir()

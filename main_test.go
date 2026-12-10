@@ -104,7 +104,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	edit := func(row int, value string) {
-		m.settingRow = row
+		m.panelRow = row
 		m.key(enter)
 		m.input.SetValue(value)
 		m.key(enter)
@@ -116,7 +116,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	edit(0, dir)
 	edit(firstOpenerRow, "PDF = my viewer")
 	edit(2, "6h")
-	m.settingRow = 3
+	m.panelRow = 3
 	m.key(enter)
 	m.command("colorscheme latte")
 	actual, err := loadConfig(path, home)
@@ -130,7 +130,7 @@ func TestSettingsLayout(t *testing.T) {
 	for _, width := range []int{48, 80} {
 		m.width = width
 		lines := strings.Split(ansi.Strip(m.View().Content), "\n")
-		if len(lines) >= m.height || !strings.Contains(lines[len(lines)-1], "Esc back") || strings.Count(strings.Join(lines, "\n"), "everforest") != 1 {
+		if len(lines) != m.height || !strings.Contains(lines[len(lines)-1], "‹Esc› back") || strings.Count(strings.Join(lines, "\n"), "everforest") != 1 {
 			t.Fatalf("redundant settings layout at width %d: %q", width, lines)
 		}
 		column := -1

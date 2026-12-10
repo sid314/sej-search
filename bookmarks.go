@@ -57,10 +57,7 @@ func (m model) bookmarksView(accent, muted lipgloss.Style) string {
 		}
 		rows = append(rows, clean(text))
 	}
-	if len(rows) == 0 {
-		rows = []string{"No bookmarks. Press Ctrl+S on a search to save it."}
-	}
-	return m.listView("  Bookmarks", rows, "Enter apply · d remove · j/k move · Esc back", accent, muted)
+	return m.listView("  Bookmarks", rows, "No bookmarks. Press Ctrl+S on a search to save it.", []shortcut{{"Enter", "apply"}, {"d", "remove"}}, accent, muted)
 }
 
 func (m *model) bookmarksKey(key string) {
@@ -69,7 +66,7 @@ func (m *model) bookmarksKey(key string) {
 		m.mode = normal
 		return
 	}
-	if moveRow(key, &m.panelRow, len(keys)) || len(keys) == 0 {
+	if moveRow(key, &m.panelRow, len(keys), m.listCapacity()) || len(keys) == 0 {
 		return
 	}
 	name := keys[m.panelRow]

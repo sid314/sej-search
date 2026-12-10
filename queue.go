@@ -67,12 +67,17 @@ func (m model) queueView(accent, muted lipgloss.Style) string {
 	for _, failure := range m.failed {
 		rows = append(rows, "Failed   "+clean(failure.file.Name+"   "+failure.err.Error()))
 	}
-	help := "j/k move · d remove/cancel · r retry failed · Esc back"
-	if len(rows) == 0 {
-		rows = []string{"Queue is empty."}
-		help = "Esc back"
+	actions := []shortcut{{"d", "remove"}}
+	i := m.panelRow
+	if m.progress != nil {
+		i--
 	}
-	return m.listView("  Download queue", rows, help, accent, muted)
+	if i < 0 {
+		actions[0].action = "cancel"
+	} else if i >= len(m.queue) {
+		actions = []shortcut{{"Enter/r", "retry"}, {"d", "remove"}}
+	}
+	return m.listView("  Download queue", rows, "Queue is empty.", actions, accent, muted)
 }
 
 func (m *model) queueKey(key string) tea.Cmd {
@@ -86,7 +91,7 @@ func (m *model) queueKey(key string) tea.Cmd {
 		m.mode = normal
 		return nil
 	}
-	if moveRow(key, &m.panelRow, count) || count == 0 {
+	if moveRow(key, &m.panelRow, count, m.listCapacity()) || count == 0 {
 		return nil
 	}
 	i := m.panelRow - active
@@ -106,7 +111,7 @@ func (m *model) queueKey(key string) tea.Cmd {
 		switch key {
 		case "d":
 			m.failed = slices.Delete(m.failed, i, i+1)
-		case "r":
+		case "r", "enter":
 			m.failed = slices.Delete(m.failed, i, i+1)
 			m.queue = append(m.queue, item.file)
 			if item.open {

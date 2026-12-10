@@ -15,8 +15,8 @@ type guideSection struct {
 var guide = []guideSection{
 	{"󰉋  Browse", []shortcut{
 		{"j / k", "Move down or up (also ↓ / ↑)"},
-		{"gg / G", "Jump to the first or last file"},
-		{"PgUp / PgDn", "Move one page"},
+		{"gg / G", "First / last in any list (also Home / End)"},
+		{"PgUp / PgDn", "Move one page in lists or help"},
 		{"v", "Select a range; Esc cancels"},
 		{"Enter", "Download or reuse a verified copy"},
 		{"o / Shift+Enter", "Open the selected files"},
@@ -36,7 +36,7 @@ var guide = []guideSection{
 		{":bookmarks", "Apply with Enter; remove with d"},
 	}},
 	{"  Commands", []shortcut{
-		{":", "Open the palette; Tab completes"},
+		{":", "Open the palette from any list; Tab completes"},
 		{":settings", "Edit paths, filenames, refresh and openers"},
 		{":colorscheme", "Choose a theme; Tab lists matches"},
 		{":update", "Refresh the archive index now"},
@@ -119,23 +119,11 @@ func (g guideSection) render(width int, keyStyle, titleStyle, frame lipgloss.Sty
 
 func (m *model) helpKey(key string) {
 	page := max(1, m.height-2)
-	switch key {
-	case "?", "esc", "f1":
+	if key == "?" || key == "esc" || key == "f1" {
 		m.helpVisible = false
-	case "j", "down":
-		m.helpOffset++
-	case "k", "up":
-		m.helpOffset--
-	case "pgdown":
-		m.helpOffset += page
-	case "pgup":
-		m.helpOffset -= page
-	case "home", "g":
-		m.helpOffset = 0
-	case "end", "G":
-		m.helpOffset = len(m.helpLines())
+		return
 	}
-	m.helpOffset = max(0, min(m.helpOffset, len(m.helpLines())-page))
+	moveRow(key, &m.helpOffset, max(1, len(m.helpLines())-page+1), page)
 }
 
 func (m model) helpView(accent, muted lipgloss.Style) string {

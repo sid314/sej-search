@@ -7,19 +7,22 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
-func moveRow(key string, row *int, count int) bool {
+func moveRow(key string, row *int, count, page int) bool {
 	switch key {
 	case "j", "down":
 		*row++
 	case "k", "up":
 		*row--
+	case "pgdown":
+		*row += page
+	case "pgup":
+		*row -= page
 	case "G", "end":
 		*row = count - 1
 	case "home":
@@ -31,27 +34,55 @@ func moveRow(key string, row *int, count int) bool {
 	return true
 }
 
+func (m model) listCapacity() int {
+	// Header, one line of breathing room, and footer.
+	n := m.height - 3
+	if m.status != "" {
+		n--
+	}
+	if m.mode == settingEdit {
+		n--
+	}
+	return max(1, n)
+}
+
+func selectionLine(text string, selected bool, accent lipgloss.Style) string {
+	if selected {
+		return accent.Render("▸ " + text)
+	}
+	return "  " + text
+}
+
 // Keep the selected entry visible and leave room for the action keys.
-func (m model) listView(title string, rows []string, help string, accent, muted lipgloss.Style) string {
-	lines := []string{m.header(title, "", accent, muted)}
+func (m model) listView(title string, rows []string, empty string, actions []shortcut, accent, muted lipgloss.Style) string {
+	lines := []string{m.header(title, "", accent, muted), ""}
+	n := m.listCapacity()
+	start := min(m.panelRow, max(0, len(rows)-1)) / n * n
+	for i := start; i < min(start+n, len(rows)); i++ {
+		lines = append(lines, selectionLine(rows[i], i == m.panelRow, accent))
+	}
+	if len(rows) == 0 {
+		lines = append(lines, muted.Render("  "+empty))
+		actions = nil
+	}
+	if m.mode == settingEdit {
+		lines = append(lines, m.input.View())
+	}
 	if m.status != "" {
 		lines = append(lines, muted.Render(clean(m.status)))
 	}
-	n := max(1, m.height-len(lines)-1)
-	start := min(m.panelRow, max(0, len(rows)-1)) / n * n
-	for i := start; i < min(start+n, len(rows)); i++ {
-		s := rows[i]
-		if i == m.panelRow {
-			lines = append(lines, accent.Render("▸ "+s))
-		} else {
-			lines = append(lines, "  "+s)
-		}
-	}
-	lines = append(lines, muted.Render(help))
 	for i, line := range lines {
 		lines[i] = ansi.Truncate(line, max(1, m.width), "…")
 	}
-	return strings.Join(lines, "\n")
+	if m.mode == settingEdit {
+		return m.withFooter(lines, "EDIT", []shortcut{{"Enter", "save"}, {"Esc", "cancel"}, {"F1", "help"}}, accent, muted)
+	}
+	actions = append(actions, shortcut{"Esc", "back"})
+	if len(rows) > 1 {
+		actions = append(actions, shortcut{"j/k", "move"})
+	}
+	actions = append(actions, shortcut{"?", "help"}, shortcut{":", "commands"})
+	return m.withFooter(lines, "", actions, accent, muted)
 }
 
 func (m model) downloadsView(accent, muted lipgloss.Style) string {
@@ -59,12 +90,7 @@ func (m model) downloadsView(accent, muted lipgloss.Style) string {
 	for _, key := range slices.Sorted(maps.Keys(m.history)) {
 		rows = append(rows, clean(filepath.Base(key)+"   "+m.history[key].LocalPath))
 	}
-	help := "j/k move · o open · d remove missing · Esc back"
-	if len(rows) == 0 {
-		rows = []string{"No tracked downloads yet."}
-		help = "Esc back"
-	}
-	return m.listView("  Downloads", rows, help, accent, muted)
+	return m.listView("  Downloads", rows, "No tracked downloads yet.", []shortcut{{"o", "open"}, {"d", "remove missing"}}, accent, muted)
 }
 
 type libraryNotice string
@@ -75,7 +101,7 @@ func (m *model) downloadsKey(key string) tea.Cmd {
 		m.mode = normal
 		return nil
 	}
-	if moveRow(key, &m.panelRow, len(keys)) || len(keys) == 0 {
+	if moveRow(key, &m.panelRow, len(keys), m.listCapacity()) || len(keys) == 0 {
 		return nil
 	}
 	r := m.history[keys[m.panelRow]]
