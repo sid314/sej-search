@@ -521,7 +521,7 @@ func (m model) View() tea.View {
 	if len(m.results) != len(m.files) {
 		count = fmt.Sprintf("%d of %d files", len(m.results), len(m.files))
 	}
-	lines := []string{m.header("󰉋  Archive", count, accent, muted)}
+	lines := []string{m.header("󰉋  Sadaqah-E-Jariyah", count, accent, muted)}
 	label := ""
 	switch {
 	case m.loadErr != nil:
