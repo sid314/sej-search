@@ -55,7 +55,7 @@ func (m model) bookmarksView(accent, muted lipgloss.Style) string {
 		if query := m.cfg.Bookmarks[name]; query != name {
 			text += "   " + query
 		}
-		rows = append(rows, text)
+		rows = append(rows, clean(text))
 	}
 	if len(rows) == 0 {
 		rows = []string{"No bookmarks. Press Ctrl+S on a search to save it."}

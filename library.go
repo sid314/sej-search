@@ -33,16 +33,16 @@ func moveRow(key string, row *int, count int) bool {
 
 // Keep the selected entry visible and leave room for the action keys.
 func (m model) listView(title string, rows []string, help string, accent, muted lipgloss.Style) string {
-	lines := []string{accent.Render(title)}
+	lines := []string{m.header(title, "", accent, muted)}
 	if m.status != "" {
 		lines = append(lines, muted.Render(clean(m.status)))
 	}
 	n := max(1, m.height-len(lines)-1)
 	start := min(m.panelRow, max(0, len(rows)-1)) / n * n
 	for i := start; i < min(start+n, len(rows)); i++ {
-		s := clean(rows[i])
+		s := rows[i]
 		if i == m.panelRow {
-			lines = append(lines, accent.Render("› "+s))
+			lines = append(lines, accent.Render("▸ "+s))
 		} else {
 			lines = append(lines, "  "+s)
 		}
@@ -57,7 +57,7 @@ func (m model) listView(title string, rows []string, help string, accent, muted 
 func (m model) downloadsView(accent, muted lipgloss.Style) string {
 	var rows []string
 	for _, key := range slices.Sorted(maps.Keys(m.history)) {
-		rows = append(rows, filepath.Base(key)+"   "+m.history[key].LocalPath)
+		rows = append(rows, clean(filepath.Base(key)+"   "+m.history[key].LocalPath))
 	}
 	help := "j/k move · o open · d remove missing · Esc back"
 	if len(rows) == 0 {

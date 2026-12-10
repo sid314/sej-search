@@ -27,16 +27,16 @@ type config struct {
 	CourseFilenames bool              `json:"course_filenames"`
 }
 
-type palette struct{ text, accent, muted string }
+type palette struct{ text, accent, muted, highlight string }
 
 var palettes = map[string]palette{
-	"latte":      {"#4c4f69", "#1e66f5", "#6c6f85"},
-	"frappe":     {"#c6d0f5", "#8caaee", "#a5adce"},
-	"macchiato":  {"#cad3f5", "#8aadf4", "#a5adcb"},
-	"mocha":      {"#cdd6f4", "#89b4fa", "#a6adc8"},
-	"everforest": {"#d3c6aa", "#a7c080", "#9da9a0"},
-	"dracula":    {"#f8f8f2", "#bd93f9", "#969bc1"},
-	"gruvbox":    {"#ebdbb2", "#fabd2f", "#a89984"},
+	"latte":      {"#4c4f69", "#1e66f5", "#6c6f85", "#179299"},
+	"frappe":     {"#c6d0f5", "#8caaee", "#a5adce", "#81c8be"},
+	"macchiato":  {"#cad3f5", "#8aadf4", "#a5adcb", "#8bd5ca"},
+	"mocha":      {"#cdd6f4", "#89b4fa", "#a6adc8", "#94e2d5"},
+	"everforest": {"#d3c6aa", "#a7c080", "#9da9a0", "#e69875"},
+	"dracula":    {"#f8f8f2", "#bd93f9", "#969bc1", "#8be9fd"},
+	"gruvbox":    {"#ebdbb2", "#fabd2f", "#a89984", "#8ec07c"},
 }
 
 func loadConfig(path, home string) (config, error) {
@@ -258,7 +258,7 @@ func (m model) settingsView(accent, muted lipgloss.Style, clip func(string) stri
 	labelWidth = min(labelWidth, max(1, (m.width-7)/2))
 	var lines []string
 	if m.height >= 6 {
-		lines = append(lines, accent.Render(clip("  Settings")), "")
+		lines = append(lines, m.header("  Settings", "", accent, muted), "")
 	}
 	action := "edit"
 	if m.settingRow == 3 {

@@ -15,6 +15,13 @@ func (m model) sidebarTransfers() bool {
 	return m.progress != nil && m.splitView() && len(m.results) > 0
 }
 
+func (m model) fileListWidth() int {
+	if m.splitView() {
+		return m.width - min(46, m.width/3) - 3
+	}
+	return max(1, m.width)
+}
+
 func fileIcon(name string) string {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".pdf":
@@ -100,10 +107,8 @@ func (m model) browserRows(accent, muted lipgloss.Style) []string {
 		}
 		return nil
 	}
-	listWidth := max(1, m.width)
-	if m.splitView() {
-		listWidth -= min(46, m.width/3) + 3
-	}
+	listWidth := m.fileListWidth()
+	highlight := lipgloss.NewStyle().Foreground(lipgloss.Color(palettes[m.cfg.Colorscheme].highlight))
 	start := m.selected / count * count
 	first, last := m.selection()
 	rows := make([]string, count)
@@ -112,12 +117,22 @@ func (m model) browserRows(accent, muted lipgloss.Style) []string {
 		marker := "  "
 		selected := m.mode == visual && i >= first && i <= last
 		if selected {
-			marker = "▪ "
+			marker = "│ "
+			if i == first {
+				marker = "╭ "
+			}
+			if i == last {
+				marker = "╰ "
+			}
 		}
 		if i == m.selected {
-			marker = "› "
+			marker = "▸ "
 		}
-		text := marker + fileIcon(f.Name) + "  " + clean(f.Name)
+		icon := fileIcon(f.Name)
+		if !selected && i != m.selected {
+			icon = highlight.Render(icon)
+		}
+		text := marker + icon + "  " + clean(f.Name)
 		if listWidth >= 56 {
 			meta := clean(strings.Join(f.Course.Codes, "/"))
 			if !m.splitView() && f.Section != "" {
@@ -125,11 +140,14 @@ func (m model) browserRows(accent, muted lipgloss.Style) []string {
 			}
 			nameWidth := listWidth * 2 / 3
 			text = ansi.Truncate(text, nameWidth, "…")
+			if !selected && i != m.selected {
+				meta = muted.Render(meta)
+			}
 			text += strings.Repeat(" ", nameWidth-ansi.StringWidth(text)+2) + meta
 		}
 		if _, tracked := m.history[f.Path]; tracked && listWidth > 2 {
 			text = ansi.Truncate(text, listWidth-2, "…")
-			text += strings.Repeat(" ", listWidth-ansi.StringWidth(text)-1) + "↓"
+			text += strings.Repeat(" ", listWidth-ansi.StringWidth(text)-1) + highlight.Render("↓")
 		} else {
 			text = ansi.Truncate(text, listWidth, "…")
 		}
@@ -199,8 +217,20 @@ func (m model) browserRows(accent, muted lipgloss.Style) []string {
 		}
 		panel = append(panel, transfers...)
 	}
+	// The inspector divider doubles as a scroll track. Scale the thumb to
+	// the number of rows on screen and pin it to the end on the last page.
+	total := len(m.results)
+	thumb, top := 0, 0
+	if total > count {
+		thumb = max(1, count*count/total)
+		top = min(start, total-count) * (count - thumb) / (total - count)
+	}
 	for i, row := range rows {
-		rows[i] = row + strings.Repeat(" ", listWidth-ansi.StringWidth(row)) + muted.Render(" │ ")
+		divider := muted.Render(" │ ")
+		if i >= top && i < top+thumb {
+			divider = highlight.Render(" ┃ ")
+		}
+		rows[i] = row + strings.Repeat(" ", listWidth-ansi.StringWidth(row)) + divider
 		if i < len(panel) {
 			rows[i] += panel[i]
 		}

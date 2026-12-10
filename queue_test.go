@@ -53,3 +53,22 @@ func TestTransferPanelOverflow(t *testing.T) {
 		t.Fatal(content)
 	}
 }
+
+func TestMeterWidthAndMotion(t *testing.T) {
+	for name := range palettes {
+		m := model{cfg: config{Colorscheme: name}}
+		for _, fraction := range []float64{-1, 0, 0.01, 0.5, 0.99, 1} {
+			for _, width := range []int{1, 7, 46} {
+				if got := ansi.StringWidth(m.meter(fraction, width)); got != width {
+					t.Fatalf("%s meter at %.2f: width %d, want %d", name, fraction, got, width)
+				}
+			}
+		}
+	}
+	m := model{}
+	first := ansi.Strip(m.meter(-1, 5))
+	m.transferFrame++
+	if next := ansi.Strip(m.meter(-1, 5)); next == first || !strings.Contains(next, "◆") {
+		t.Fatalf("indeterminate meter did not advance: %q -> %q", first, next)
+	}
+}

@@ -68,5 +68,5 @@ func (m model) helpView(accent, muted lipgloss.Style) string {
 	lines := m.helpLines()
 	page := max(1, m.height-2)
 	start := max(0, min(m.helpOffset, len(lines)-page))
-	return m.withFooter(append([]string{accent.Render("Shortcuts")}, lines[start:min(len(lines), start+page)]...), "HELP", []shortcut{{"Esc", "back"}, {"j/k", "scroll"}, {"PgDn", "page"}}, accent, muted)
+	return m.withFooter(append([]string{m.header("  Shortcuts", "", accent, muted)}, lines[start:min(len(lines), start+page)]...), "HELP", []shortcut{{"Esc", "back"}, {"j/k", "scroll"}, {"PgDn", "page"}}, accent, muted)
 }

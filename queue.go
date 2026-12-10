@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -18,17 +19,30 @@ type failedDownload struct {
 func (m model) activeTransfer() string {
 	received, expected := m.progress.Load(), m.progress.expected.Load()
 	if expected <= 0 || received > expected {
-		return fmt.Sprintf("[······] %s read  %s", size(received), m.downloading)
+		return fmt.Sprintf("%s %s read  %s", m.meter(-1, 7), size(received), clean(m.downloading))
 	}
 	fraction := float64(received) / float64(expected)
-	return fmt.Sprintf("%s %3d%%  %s", progressBar(fraction, 6), int(100*fraction), m.downloading)
+	return fmt.Sprintf("%s %3d%%  %s", m.meter(fraction, 7), int(100*fraction), clean(m.downloading))
 }
 
-func waitingTransfer(f file) string { return progressBar(0, 6) + " wait  " + f.Name }
+func waitingTransfer(f file) string { return "┄┄┄┄┄┄┄ wait  " + clean(f.Name) }
 
 func (m model) transferPanel(width, limit int, accent, muted lipgloss.Style) []string {
-	clip := func(s string) string { return ansi.Truncate(clean(s), width, "…") }
-	lines := []string{muted.Render("DOWNLOADS"), accent.Render(clip(m.queueMeter(5))), clip(m.activeTransfer())}
+	clip := func(s string) string { return ansi.Truncate(s, width, "…") }
+	jobCount := fmt.Sprintf("⇣ %d", 1+len(m.queue))
+	if m.bytesPerSecond > 0 {
+		jobCount = size(m.bytesPerSecond) + "/s  " + jobCount
+	}
+	title := accent.Render("DOWNLOADS") + strings.Repeat(" ", max(1, width-9-ansi.StringWidth(jobCount))) + muted.Render(jobCount)
+	lines := []string{clip(title)}
+	if limit >= 6 {
+		bar, label := m.queueGauge(width)
+		lines = append(lines, bar, clip(label))
+	} else {
+		bar, label := m.queueGauge(5)
+		lines = append(lines, clip(bar+" "+label))
+	}
+	lines = append(lines, clip(m.activeTransfer()))
 	show := min(len(m.queue), limit-len(lines))
 	if show < len(m.queue) {
 		show--
@@ -51,7 +65,7 @@ func (m model) queueView(accent, muted lipgloss.Style) string {
 		rows = append(rows, waitingTransfer(f))
 	}
 	for _, failure := range m.failed {
-		rows = append(rows, "Failed   "+failure.file.Name+"   "+failure.err.Error())
+		rows = append(rows, "Failed   "+clean(failure.file.Name+"   "+failure.err.Error()))
 	}
 	help := "j/k move · d remove/cancel · r retry failed · Esc back"
 	if len(rows) == 0 {

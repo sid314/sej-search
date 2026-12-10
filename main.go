@@ -81,6 +81,10 @@ type model struct {
 	failed                  []failedDownload
 	queue                   []file
 	progress                *counter
+	transferFrame           int
+	rateSince               time.Time
+	rateBytes               int64
+	bytesPerSecond          int64
 	completedBytes          int64
 	cancel                  context.CancelFunc
 	quitting                bool
@@ -171,6 +175,8 @@ func (m *model) startNext() tea.Cmd {
 	}
 	m.progress, m.cancel, m.downloading, m.activePath = p, cancel, f.Name, f.Path
 	m.activeFile = f
+	m.transferFrame = 0
+	m.rateSince, m.rateBytes, m.bytesPerSecond = time.Now(), 0, 0
 	dir, courseFilenames := m.dir, m.cfg.CourseFilenames
 	historyDir := m.historyDir()
 	return tea.Batch(pulse(p), func() tea.Msg {
@@ -282,6 +288,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status = "Open failed: " + v.err.Error()
 	case tick:
 		if m.progress == v.progress && m.progress != nil {
+			m.transferFrame++
+			if elapsed := time.Since(m.rateSince); elapsed >= time.Second {
+				received := m.progress.Load()
+				m.bytesPerSecond = int64(float64(received-m.rateBytes) / elapsed.Seconds())
+				m.rateSince, m.rateBytes = time.Now(), received
+			}
 			return m, pulse(m.progress)
 		}
 	case tea.KeyPressMsg:
@@ -463,12 +475,7 @@ func clean(s string) string {
 	}, s)
 }
 
-func progressBar(fraction float64, width int) string {
-	filled := int(fraction * float64(width))
-	return "[" + strings.Repeat("━", filled) + strings.Repeat("·", width-filled) + "]"
-}
-
-func (m model) queueMeter(width int) string {
+func (m model) queueGauge(width int) (bar, label string) {
 	received := m.progress.Load()
 	expected := m.progress.expected.Load()
 	left := max(0, expected-received)
@@ -481,19 +488,17 @@ func (m model) queueMeter(width int) string {
 		}
 	}
 	done := m.completedBytes + received
-	var meter string
 	if unknown {
-		meter = fmt.Sprintf("[%s] %s+ left (size unknown)", strings.Repeat("·", width), size(left))
-	} else {
-		total := done + left
-		fraction := float64(done) / float64(max(1, total))
-		meter = fmt.Sprintf("%s %d%% · ~%s left of %s", progressBar(fraction, width), int(100*fraction), size(left), size(total))
+		return m.meter(-1, width), fmt.Sprintf("%s+ left (size unknown)", size(left))
 	}
-	return meter
+	total := done + left
+	fraction := float64(done) / float64(max(1, total))
+	return m.meter(fraction, width), fmt.Sprintf("%d%% · ~%s left of %s", int(100*fraction), size(left), size(total))
 }
 
 func (m model) queueProgress() string {
-	return fmt.Sprintf("%s · %d queued · %s", m.queueMeter(max(3, min(20, m.width/5))), len(m.queue), m.downloading)
+	bar, label := m.queueGauge(max(3, min(20, m.width/5)))
+	return fmt.Sprintf("%s %s · %d queued · %s", bar, label, len(m.queue), clean(m.downloading))
 }
 
 func (m model) View() tea.View {
@@ -545,9 +550,13 @@ func (m model) View() tea.View {
 	} else {
 		lines = append(lines, clip("    "+m.query))
 	}
+	if label == "" && m.fileListWidth() >= 56 && m.height >= 12 {
+		label = "     Filename"
+		label += strings.Repeat(" ", m.fileListWidth()*2/3+2-len(label)) + "Course"
+	}
 	lines = append(lines, muted.Render(clip(label)))
 	lines = append(lines, m.browserRows(accent, muted)...)
-	status := m.status
+	status := clean(m.status)
 	if m.progress != nil && !m.sidebarTransfers() {
 		status = m.queueProgress()
 	}
@@ -556,7 +565,7 @@ func (m model) View() tea.View {
 		if m.progress != nil && !m.sidebarTransfers() {
 			icon = ""
 		}
-		lines = append(lines, accent.Render(clip(icon+"  "+status)))
+		lines = append(lines, ansi.Truncate(accent.Render(icon)+"  "+status, max(1, m.width), "…"))
 	}
 	badge, help := "NORMAL", []shortcut{{"Enter", "save"}, {"o", "open"}, {"?", "help"}, {"/", "search"}, {"v", "select"}, {":", "commands"}}
 	if m.loadErr != nil {
@@ -596,7 +605,7 @@ func (m model) View() tea.View {
 func (m model) header(title, detail string, accent, muted lipgloss.Style) string {
 	title = "  " + title
 	gap := m.width - ansi.StringWidth(title) - ansi.StringWidth(detail) - 2
-	if gap < 3 {
+	if detail == "" || gap < 3 {
 		return accent.Render(ansi.Truncate(title, max(1, m.width), "…"))
 	}
 	return accent.Render(title) + strings.Repeat(" ", gap) + muted.Render(detail)
@@ -606,8 +615,9 @@ type shortcut struct{ key, action string }
 
 func (m model) withFooter(lines []string, badge string, help []shortcut, accent, muted lipgloss.Style) string {
 	footer := "  "
+	edges := lipgloss.NewStyle().Foreground(lipgloss.Color(palettes[m.cfg.Colorscheme].highlight))
 	for _, h := range help {
-		item := accent.Render("["+h.key+"]") + " " + muted.Render(h.action)
+		item := edges.Render("‹") + accent.Render(h.key) + edges.Render("›") + " " + muted.Render(h.action)
 		if ansi.StringWidth(footer)+ansi.StringWidth(item)+ansi.StringWidth(badge)+5 > m.width {
 			break
 		}
