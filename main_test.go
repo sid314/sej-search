@@ -174,6 +174,9 @@ func TestIndexCache(t *testing.T) {
 		responses <- data
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.UserAgent(); got != "sej-search/1.0 (+https://github.com/sid314/sej-search)" {
+			t.Errorf("unexpected User-Agent: %q", got)
+		}
 		select {
 		case data := <-responses:
 			fmt.Fprint(w, data)

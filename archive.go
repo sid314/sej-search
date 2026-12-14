@@ -35,6 +35,7 @@ func get(ctx context.Context, url string) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("User-Agent", "sej-search/1.0 (+https://github.com/sid314/sej-search)")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return nil, err
